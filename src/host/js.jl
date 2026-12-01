@@ -1,7 +1,7 @@
 # Browser executor: the WebGPU calls are made by js/webgpu.mjs. In a program compiled to WebAssembly
 # by WasmCodegen with `Config(import_libraries = ["webgpu"])`, `ccall((:name, "webgpu"), ...)` is a
-# call of the import `webgpu.name`. Bytes go to JavaScript as arguments, and come back as the
-# results of `pull`, 8 bytes a call.
+# call of the import `webgpu.name`, by the C ABI: an array is passed as a pointer and a byte length,
+# which JavaScript reads, or fills, as natively.
 
 """
     JSExecutor(; heap_size)
@@ -12,7 +12,7 @@ executor has a device of its own, of a hardware adapter (software ones are rejec
 WebGPU default limits, and the zero-initialised heap buffer of `heap_size` bytes. Must be
 released with `close`.
 
-Its constructor, `create_pipeline` and `heap_read` wait for the GPU (through JSPI), and are where
+Its constructor, `create_pipeline` and `heap_read!` wait for the GPU (through JSPI), and are where
 the errors of WebGPU calls surface, as a `WebGPUError`: those of `heap_write` and `dispatch` at
 the next of them.
 """
@@ -42,22 +42,13 @@ struct JSPipeline
 end
 pipeline_type(::Type{JSExecutor}) = JSPipeline
 
-"""The `n` bytes that the last `heap_read` or `error_message` of the executor `id` left for Julia."""
-function pull_bytes(id::Int32, n::Integer)
-    out = Vector{UInt8}(undef, n)
-    for k in 0:cld(n, 8)-1
-        w = ccall((:pull, "webgpu"), UInt64, (Int32, Int64), id, k)
-        for j in 1:min(8, n - 8k)
-            out[8k+j] = (w >> (8 * (j - 1))) % UInt8
-        end
-    end
-    out
-end
-
 # the errors JavaScript has seen since the last check, and a lost device, which stays lost
 function check(ex::JSExecutor)
-    n = ccall((:error_message, "webgpu"), Int64, (Int32,), ex.id)
-    n == 0 || throw(WebGPUError(String(pull_bytes(ex.id, n))))
+    n = ccall((:error_length, "webgpu"), Csize_t, (Int32,), ex.id)
+    n == 0 && return
+    message = Vector{UInt8}(undef, n)
+    ccall((:error_message, "webgpu"), Cvoid, (Int32, Ptr{UInt8}, Csize_t), ex.id, message, n)
+    throw(WebGPUError(String(message)))
 end
 
 Base.isopen(ex::JSExecutor) = ex.id != 0
@@ -72,16 +63,15 @@ end
 """Compile `wgsl` (entry point `main`) into a compute pipeline using the executor's bind group layout."""
 function create_pipeline(ex::JSExecutor, wgsl::String)
     check_open(ex)
-    pipeline = ccall((:create_pipeline, "webgpu"), Int32, (Int32, String), ex.id, wgsl)
+    pipeline = ccall((:create_pipeline, "webgpu"), Int32, (Int32, Ptr{UInt8}, Csize_t), ex.id, wgsl, sizeof(wgsl))
     check(ex)
     JSPipeline(ex, pipeline)
 end
 
-"""Write `bytes` into the heap at byte `offset`, ordered before all later dispatches and reads."""
-function heap_write(ex::JSExecutor, offset::Integer, bytes::Vector{UInt8})
-    check_open(ex)
-    check_range(ex, offset, length(bytes))
-    ccall((:heap_write, "webgpu"), Cvoid, (Int32, Int64, Vector{UInt8}), ex.id, offset, bytes)
+"""Write the bytes of `x` into the heap at byte `offset`, ordered before all later dispatches and reads."""
+function heap_write(ex::JSExecutor, offset::Integer, x::Array)
+    check_transfer(ex, offset, x)
+    ccall((:heap_write, "webgpu"), Cvoid, (Int32, UInt64, Ptr{Cvoid}, Csize_t), ex.id, offset, x, sizeof(x))
 end
 
 """
@@ -93,19 +83,19 @@ written to the argument buffer as a queue operation (see the `NativeExecutor` me
 function dispatch(ex::JSExecutor, pipeline::JSPipeline, args::Vector{UInt8}, groups::NTuple{3,Integer})
     check_dispatch(ex, pipeline, args)
     x, y, z = map(UInt32, groups)
-    ccall((:dispatch, "webgpu"), Cvoid, (Int32, Int32, Vector{UInt8}, UInt32, UInt32, UInt32),
-          ex.id, pipeline.id, args, x, y, z)
+    ccall((:dispatch, "webgpu"), Cvoid, (Int32, Int32, Ptr{UInt8}, Csize_t, UInt32, UInt32, UInt32),
+          ex.id, pipeline.id, args, length(args), x, y, z)
 end
 
 """
-    heap_read(ex, offset, len) -> Vector{UInt8}
+    heap_read!(out, ex, offset) -> flag
 
-Blocking: waits for all submitted work, then returns heap bytes `offset .+ (0:len-1)`.
+Blocking: waits for all submitted work, then fills `out` with the heap bytes from `offset`, and
+returns the error flag (word 0), both copied by one submit into one buffer, mapped once.
 """
-function heap_read(ex::JSExecutor, offset::Integer, len::Integer)
-    check_open(ex)
-    check_range(ex, offset, len)
-    ccall((:heap_read, "webgpu"), Cvoid, (Int32, Int64, Int64), ex.id, offset, len)
+function heap_read!(out::Array, ex::JSExecutor, offset::Integer)
+    check_transfer(ex, offset, out)
+    flag = ccall((:heap_read, "webgpu"), UInt32, (Int32, UInt64, Ptr{Cvoid}, Csize_t), ex.id, offset, out, sizeof(out))
     check(ex)
-    pull_bytes(ex.id, len)
+    flag
 end

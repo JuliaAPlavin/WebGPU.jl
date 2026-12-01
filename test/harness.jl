@@ -17,7 +17,9 @@
         pipeline = WebGPU.create_pipeline(EXECUTOR, wgsl)
         WebGPU.heap_write(EXECUTOR, 0, heapbytes)
         WebGPU.dispatch(EXECUTOR, pipeline, argbytes, (ngroups..., 1))
-        WebGPU.heap_read(EXECUTOR, 0, length(heapbytes))
+        out = similar(heapbytes)
+        WebGPU.heap_read!(out, EXECUTOR, 0)
+        out
     end
 
     # ---- host side of the kernel ABI ----

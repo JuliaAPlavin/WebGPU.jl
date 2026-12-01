@@ -41,7 +41,7 @@ function build()
     cp(joinpath(pkgdir(WebGPU), "js", "webgpu.mjs"), joinpath(OUT, "webgpu.mjs"); force = true)
     foreach(f -> cp(joinpath(HERE, "page", f), joinpath(OUT, f); force = true), readdir(joinpath(HERE, "page")))
     println("compiled in $(round(t; digits = 1)) s: app.wasm, $(length(c.bytes)) bytes")
-    println("native bench (ns: map!, Array, read 4 B, read all, pull, convert, ok): ", exp.native_bench)
+    println("native bench (ns: map!, Array, upload; ok): ", exp.native_bench)
     println("native pipeline bench (ns: first, second launch of 3 kernels): ", exp.native_pipeline_bench)
 end
 

@@ -1,5 +1,5 @@
 @testmodule Native begin
-    using WebGPU: WebGPU, NativeExecutor, NativePipeline, WebGPUError, create_pipeline, heap_write, heap_read, dispatch,
+    using WebGPU: WebGPU, NativeExecutor, NativePipeline, WebGPUError, create_pipeline, heap_write, heap_read!, dispatch,
                   ARGS_CAPACITY
 
     const HEADER = """
@@ -17,11 +17,12 @@
       if (g.x < args[1] && (heap[args[0] + g.x] & 0x7fffffffu) > 0x7f800000u) { heap[0] = 1u; }
     }"""
 
-    bytes(xs) = reinterpret(UInt8, xs)
-    words(b) = reinterpret(UInt32, b)
+    bytes(xs) = collect(reinterpret(UInt8, xs))
+    "The `n` elements of type `T` at heap byte `offset`."
+    readback(ex, ::Type{T}, offset, n) where {T} = (out = Vector{T}(undef, n); heap_read!(out, ex, offset); out)
 
-    export WebGPU, NativeExecutor, NativePipeline, WebGPUError, create_pipeline, heap_write, heap_read, dispatch,
-           ARGS_CAPACITY, FILL, NANFLAG, bytes, words
+    export WebGPU, NativeExecutor, NativePipeline, WebGPUError, create_pipeline, heap_write, heap_read!, dispatch,
+           ARGS_CAPACITY, FILL, NANFLAG, bytes, readback
 end
 
 @testitem "C layouts and constants match the wgpu-native headers" setup = [Native] begin
@@ -77,13 +78,13 @@ end
     using Random: Xoshiro, rand
     n = 2^20
     ex = NativeExecutor(heap_size = n)
-    @test heap_read(ex, 0, n) == zeros(UInt8, n)
-    @test heap_read(ex, 0, 0) == UInt8[]
+    @test readback(ex, UInt8, 0, n) == zeros(UInt8, n)
+    @test readback(ex, UInt8, 0, 0) == UInt8[]
     data = rand(Xoshiro(1), UInt8, n)
     heap_write(ex, 0, data)
-    @test heap_read(ex, 0, n) == data
+    @test readback(ex, UInt8, 0, n) == data
     for (off, len) in [(0, 4), (4, 4), (n - 4, 4), (256, 1000), (12, 65536), (n - 65536, 65536), (n ÷ 2, n ÷ 2)]
-        @test heap_read(ex, off, len) == data[off+1:off+len]
+        @test readback(ex, UInt8, off, len) == data[off+1:off+len]
     end
     # writes of various sizes and offsets, including the last word
     for (off, len) in [(n - 4, 4), (0, 8), (100, 4096), (n - 1024, 1024)]
@@ -91,16 +92,40 @@ end
         heap_write(ex, off, chunk)
         data[off+1:off+len] = chunk
     end
-    @test heap_read(ex, 0, n) == data
-    heap_write(ex, 8, bytes(Float32[1.5, -2.0]))  # a reinterpreted array is passed without copying
-    @test words(heap_read(ex, 8, 8)) == [0x3fc00000, 0xc0000000]
+    @test readback(ex, UInt8, 0, n) == data
+    close(ex)
+end
+
+@testitem "arrays move as their memory: elements at the stride of their type" setup = [Native] begin
+    ex = NativeExecutor(heap_size = 4096)
+    heap_write(ex, 8, Float32[1.5, -2.0])
+    @test readback(ex, UInt32, 8, 2) == [0x3fc00000, 0xc0000000]
+    heap_write(ex, 16, [0x0123456789abcdef, 0xfedcba9876543210])  # little-endian: low word first
+    @test readback(ex, UInt32, 16, 4) == [0x89abcdef, 0x01234567, 0x76543210, 0xfedcba98]
+    @test readback(ex, UInt8, 16, 4) == [0xef, 0xcd, 0xab, 0x89]
+    heap_write(ex, 32, UInt8[1, 2, 3, 4, 5, 6, 7, 8])
+    @test readback(ex, UInt64, 32, 1) == [0x0807060504030201]
+    # tuples and structs at the stride of their size, padding included; arrays of any dimensions
+    pairs = [(Int32(i), Float32(-i)) for i in 1:6]
+    heap_write(ex, 64, reshape(pairs, 2, 3))
+    @test readback(ex, Tuple{Int32,Float32}, 64, 6) == pairs
+    m = Matrix{Tuple{Int32,Float32}}(undef, 3, 2)
+    heap_read!(m, ex, 64)
+    @test m == reshape(pairs, 3, 2)
+    padded = [(Int64(i), Int32(-i)) for i in 1:3]         # 16 bytes each: 4 of them padding
+    heap_write(ex, 128, padded)
+    @test readback(ex, Tuple{Int64,Int32}, 128, 3) == padded
+    @test readback(ex, UInt32, 128, 12)[[1, 2, 3, 5, 6, 7, 9, 10, 11]] == UInt32[1, 0, 0xffffffff, 2, 0, 0xfffffffe, 3, 0, 0xfffffffd]
+    # only arrays of isbits elements
+    @test_throws "only arrays of isbits elements" heap_write(ex, 0, [Ref(1)])
+    @test_throws "only arrays of isbits elements" heap_read!(Any[1], ex, 0)
     close(ex)
 end
 
 @testitem "misaligned and out-of-range requests error" setup = [Native] begin
     ex = NativeExecutor(heap_size = 4096)
     for (off, len) in [(2, 4), (0, 3), (4096, 4), (4092, 8), (-4, 4), (0, 4100)]
-        @test_throws ArgumentError heap_read(ex, off, len)
+        @test_throws ArgumentError heap_read!(zeros(UInt8, max(len, 0)), ex, off)
         @test_throws ArgumentError heap_write(ex, off, zeros(UInt8, max(len, 0)))
     end
     p = create_pipeline(ex, FILL)
@@ -110,7 +135,7 @@ end
     err = try dispatch(ex, p, zeros(UInt8, 12), (70000, 1, 1)) catch e; e end
     @test err isa WebGPUError && occursin("must be less or equal to 65535", err.msg)
     # the executor stays usable after a validation error
-    @test heap_read(ex, 0, 8) == zeros(UInt8, 8)
+    @test readback(ex, UInt8, 0, 8) == zeros(UInt8, 8)
     close(ex)
 end
 
@@ -120,8 +145,8 @@ end
     err = try NativeExecutor(heap_size = 128 * 2^20 + 4) catch e; e end
     @test err isa ArgumentError && occursin("exceeds the device limit of 134217728 bytes", err.msg)
     ex = NativeExecutor(heap_size = 128 * 2^20)
-    heap_write(ex, 128 * 2^20 - 4, bytes(UInt32[0xdeadbeef]))
-    @test words(heap_read(ex, 128 * 2^20 - 8, 8)) == [0, 0xdeadbeef]
+    heap_write(ex, 128 * 2^20 - 4, UInt32[0xdeadbeef])
+    @test readback(ex, UInt32, 128 * 2^20 - 8, 2) == [0, 0xdeadbeef]
     close(ex)
 end
 
@@ -138,7 +163,7 @@ end
     @test err isa WebGPUError && occursin("binding", lowercase(err.msg))
     p = create_pipeline(ex, FILL)
     dispatch(ex, p, bytes(UInt32[1, 2, 5]), (1, 1, 1))
-    @test words(heap_read(ex, 0, 12)) == [0, 5, 6]
+    @test readback(ex, UInt32, 0, 3) == [0, 5, 6]
     close(ex)
 end
 
@@ -148,28 +173,34 @@ end
     dispatch(ex, p, bytes(UInt32[64, 4, 10]), (1, 1, 1))
     dispatch(ex, p, bytes(UInt32[68, 4, 100]), (1, 1, 1))
     dispatch(ex, p, bytes(UInt32[66, 2, 7]), (1, 1, 1))  # overwrites part of the first, so order matters
-    @test words(heap_read(ex, 256, 32)) == [10, 11, 7, 8, 100, 101, 102, 103]
+    @test readback(ex, UInt32, 256, 8) == [10, 11, 7, 8, 100, 101, 102, 103]
     for k in 0:199
         dispatch(ex, p, bytes(UInt32[1000 + k, 1, 3k]), (1, 1, 1))
     end
-    @test words(heap_read(ex, 4000, 800)) == 0:3:597
+    @test readback(ex, UInt32, 4000, 200) == 0:3:597
     # more than one workgroup, in all three dimensions of the grid
     dispatch(ex, p, bytes(UInt32[2000, 130, 0]), (3, 1, 1))
-    @test words(heap_read(ex, 8000, 4 * 131)) == [0:129; 0]
+    @test readback(ex, UInt32, 8000, 131) == [0:129; 0]
     dispatch(ex, p, bytes(UInt32[3000, 64, 1]), (1, 2, 2))  # extra groups along y and z rewrite the same words
-    @test words(heap_read(ex, 12000, 4 * 65)) == [1:64; 0]
+    @test readback(ex, UInt32, 12000, 65) == [1:64; 0]
     close(ex)
 end
 
-@testitem "error flag word set by a shader" setup = [Native] begin
+@testitem "error flag word set by a shader, returned by every read" setup = [Native] begin
     ex = NativeExecutor(heap_size = 4096)
     p = create_pipeline(ex, NANFLAG)
-    heap_write(ex, 256, bytes(Float32[1, 2, 3, 4, 5]))
+    heap_write(ex, 256, Float32[1, 2, 3, 4, 5])
     dispatch(ex, p, bytes(UInt32[64, 5]), (1, 1, 1))
-    @test words(heap_read(ex, 0, 4)) == [0]
-    heap_write(ex, 256 + 12, bytes([NaN32]))
+    out = zeros(Float32, 5)
+    @test heap_read!(out, ex, 256) == 0 && out == [1, 2, 3, 4, 5]
+    heap_write(ex, 256 + 12, [NaN32])
     dispatch(ex, p, bytes(UInt32[64, 5]), (1, 1, 1))
-    @test words(heap_read(ex, 0, 4)) == [1]
+    @test heap_read!(out, ex, 256) == 1 && isequal(out, Float32[1, 2, 3, NaN, 5])
+    @test heap_read!(UInt32[], ex, 2048) == 1          # an empty read too
+    word = UInt32[7]
+    @test heap_read!(word, ex, 0) == 1 && word == [1]  # the flag word itself, also as data
+    heap_write(ex, 0, UInt32[0])
+    @test heap_read!(UInt32[], ex, 0) == 0
     close(ex)
 end
 
@@ -179,7 +210,7 @@ end
         ex = NativeExecutor(heap_size = 16 * 2^20)
         p = create_pipeline(ex, FILL)
         dispatch(ex, p, bytes(UInt32[0, 64, 1]), (1, 1, 1))
-        heap_read(ex, 0, 16 * 2^20)  # touches the whole heap so that a leaked one would be resident
+        heap_read!(Vector{UInt8}(undef, 16 * 2^20), ex, 0)  # touches the whole heap so that a leaked one would be resident
         close(ex)
     end
     foreach(_ -> cycle(), 1:10)
@@ -194,7 +225,7 @@ end
     @test isopen(ex) && !isopen(other)
     close(ex)
     close(ex)  # idempotent
-    @test_throws ArgumentError heap_read(ex, 0, 4)
+    @test_throws ArgumentError heap_read!(zeros(UInt8, 4), ex, 0)
     @test_throws ArgumentError heap_write(ex, 0, zeros(UInt8, 4))
     @test_throws ArgumentError create_pipeline(ex, FILL)
 end

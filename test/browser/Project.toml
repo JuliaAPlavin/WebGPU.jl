@@ -14,5 +14,5 @@ WebGPU = "dad199e3-5799-4fab-9790-d33d234725f6"
 [sources]
 IRStructurizer = {url = "https://github.com/maleadt/IRStructurizer.jl", rev = "0c96648625e053b519fed8b88f9c5218241be626"}
 WasmBuilder = {url = "git@github.com:aplavin/WasmBuilder.jl.git", rev = "1f60e01ad8cc9e753686c3ae2b4bdd16d5834d88"}
-WasmCodegen = {url = "git@github.com:aplavin/WasmCodegen.jl.git", rev = "9c090105c866cc0f0550ab17c41817c0b1589280"}
+WasmCodegen = {path = "../../../WasmCodegen"}
 WebGPU = {path = "../.."}

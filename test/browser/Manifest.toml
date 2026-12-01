@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "a76897e5feb19e1650d864caddd5a14ef09c9a5d"
+project_hash = "23e92e44c4844e68a9a46af4a9b294bf8422b554"
 
 [[deps.AbstractTrees]]
 git-tree-sha1 = "2d9c9a55f9c93e8887ad391fbae72f8ef55e1177"
@@ -327,9 +327,7 @@ version = "0.1.1"
 
 [[deps.WasmCodegen]]
 deps = ["Binaryen_jll", "IRStructurizer", "Parsers", "WasmBuilder"]
-git-tree-sha1 = "19e7f8140630bdfe390bafc6a61f784d03f86965"
-repo-rev = "9c090105c866cc0f0550ab17c41817c0b1589280"
-repo-url = "git@github.com:aplavin/WasmCodegen.jl.git"
+path = "../../../WasmCodegen"
 uuid = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
 version = "0.1.0"
 

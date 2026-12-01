@@ -113,9 +113,11 @@ function errors(dev)
     push!(codes, try WebGPU.create_pipeline(ex, "fn main( {"); 0 catch e; e isa WebGPUError ? 5 : 6 end)
     # a dispatch that WebGPU rejects: natively at once, in the browser at the next read
     p = WebGPU.create_pipeline(ex, first(WebGPU.kernel_info(Tuple{typeof(identity), WebGPU.WebGPUDeviceArray{Float32,1}, WebGPU.WebGPUDeviceArray{Float32,1}})))
-    push!(codes, try WebGPU.dispatch(ex, p, zeros(UInt8, 32), (70000, 1, 1)); WebGPU.heap_read(ex, 0, 4); 0 catch e; e isa WebGPUError ? 7 : 8 end)
-    push!(codes, try WebGPU.heap_read(ex, 2, 4); 0 catch e; e isa ArgumentError ? 9 : 10 end)
-    push!(codes, length(WebGPU.heap_read(ex, 0, 0)))
+    push!(codes, try WebGPU.dispatch(ex, p, zeros(UInt8, 32), (70000, 1, 1)); WebGPU.heap_read!(UInt32[0], ex, 0); 0 catch e; e isa WebGPUError ? 7 : 8 end)
+    push!(codes, try WebGPU.heap_read!(UInt32[0], ex, 2); 0 catch e; e isa ArgumentError ? 9 : 10 end)
+    push!(codes, try WebGPU.heap_write(ex, 0, [Ref(1)]); 0 catch e; e isa ArgumentError ? 15 : 16 end)
+    # the flag, from a read of nothing
+    push!(codes, WebGPU.heap_read!(UInt32[], ex, 0))
     # more than the default limits allow (natively and in the browser: 128 MiB)
     push!(codes, try Device(typeof(ex); heap_size = 2^28); 0 catch e; e isa ArgumentError ? 13 : 14 end)
     free(ys)
@@ -149,29 +151,23 @@ pipelines(dev) = bytes(length(dev.pipelines))
 const CASES = (elements, exact, math, closures, errors, compile_error, large, pipelines)
 
 """
-Timings in ns of a warm `map` of `n`×`n` Float32 and of `Array` of its result, and of the parts of
-`Array`, repeated: a read of 4 bytes (a round trip to the GPU), of the result, pulling its bytes
-into Julia again (JSExecutor only), and making the array of them.
+Timings in ns of a warm `map!` of `n`×`n` Float32, of `Array` of its result, and of an upload
+(`WebGPUArray`) of as many, and whether the result is right (1).
 """
 function bench(dev, n::Int)
-    ex = dev.executor
-    x = WebGPUArray(dev, floats(n * n))
+    xs = floats(n * n)
+    x = WebGPUArray(dev, xs)
     f = v -> v * 2 + 1
     y = map(f, x)
     Array(y)
     t = Int64[]
     lap!(t, () -> map!(f, y, x))
     a = lap!(t, () -> Array(y))
-    lap!(t, () -> WebGPU.heap_read(ex, 0, 4))
-    raw = lap!(t, () -> WebGPU.heap_read(ex, y.offset, 4 * n * n))
-    lap!(t, () -> pull(ex, 4 * n * n))
-    c = lap!(t, () -> [WebGPU.load_bytes(Float32, raw, 4 * (i - 1)) for i in 1:n*n])
-    push!(t, c == a)
-    free(x); free(y)
+    z = lap!(t, () -> WebGPUArray(dev, xs))
+    push!(t, a == map(f, xs) && Array(z) == xs)
+    free(x); free(y); free(z)
     bytes(t)
 end
-pull(ex::JSExecutor, len) = WebGPU.pull_bytes(ex.id, len)
-pull(ex, len) = nothing
 
 "`f()`, its time in ns pushed to `t`."
 lap!(t, f) = (t0 = time_ns(); r = f(); push!(t, Int64(time_ns() - t0)); r)

@@ -420,11 +420,10 @@ function create_pipeline(ex::NativeExecutor, wgsl::String)
     NativePipeline(ex, pipeline)
 end
 
-"""Write `bytes` into the heap at byte `offset`, ordered before all later dispatches and reads."""
-function heap_write(ex::NativeExecutor, offset::Integer, bytes::AbstractVector{UInt8})
-    check_open(ex)
-    check_range(ex, offset, length(bytes))
-    @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.heap::Handle, offset::UInt64, bytes::Ptr{UInt8}, length(bytes)::Csize_t)::Cvoid
+"""Write the bytes of `x` into the heap at byte `offset`, ordered before all later dispatches and reads."""
+function heap_write(ex::NativeExecutor, offset::Integer, x::Array)
+    check_transfer(ex, offset, x)
+    @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.heap::Handle, offset::UInt64, x::Ptr{Cvoid}, sizeof(x)::Csize_t)::Cvoid
     check(ex)
 end
 
@@ -454,7 +453,7 @@ Run `pipeline` over `groups` workgroups with the argument block `args` bound at 
 `args` is written to the single argument buffer as a queue operation, so each submitted dispatch
 sees its own bytes however many dispatches precede the next read.
 """
-function dispatch(ex::NativeExecutor, pipeline::NativePipeline, args::AbstractVector{UInt8}, groups::NTuple{3,Integer})
+function dispatch(ex::NativeExecutor, pipeline::NativePipeline, args::Vector{UInt8}, groups::NTuple{3,Integer})
     check_dispatch(ex, pipeline, args)
     x, y, z = map(UInt32, groups)
     @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.args::Handle, 0::UInt64, args::Ptr{UInt8}, length(args)::Csize_t)::Cvoid
@@ -469,22 +468,25 @@ function dispatch(ex::NativeExecutor, pipeline::NativePipeline, args::AbstractVe
 end
 
 """
-    heap_read(ex, offset, len) -> Vector{UInt8}
+    heap_read!(out, ex, offset) -> flag
 
-Blocking: waits for all submitted work, then returns heap bytes `offset .+ (0:len-1)`.
+Blocking: waits for all submitted work, then fills `out` with the heap bytes from `offset`, and
+returns the error flag (word 0), both copied by one submit into one buffer, mapped once.
 """
-function heap_read(ex::NativeExecutor, offset::Integer, len::Integer)
-    check_open(ex)
-    check_range(ex, offset, len)
-    staging = create_buffer(ex, BUFFER_USAGE_MAP_READ | BUFFER_USAGE_COPY_DST, len)
+function heap_read!(out::Array, ex::NativeExecutor, offset::Integer)
+    check_transfer(ex, offset, out)
+    len = sizeof(out)
+    staging = create_buffer(ex, BUFFER_USAGE_MAP_READ | BUFFER_USAGE_COPY_DST, 4 + len)
     try
         submit(ex) do encoder
+            @ccall libwgpu.wgpuCommandEncoderCopyBufferToBuffer(encoder::Handle, ex.heap::Handle, 0::UInt64,
+                                                                staging::Handle, 0::UInt64, 4::UInt64)::Cvoid
             @ccall libwgpu.wgpuCommandEncoderCopyBufferToBuffer(encoder::Handle, ex.heap::Handle, offset::UInt64,
-                                                                staging::Handle, 0::UInt64, len::UInt64)::Cvoid
+                                                                staging::Handle, 4::UInt64, len::UInt64)::Cvoid
         end
         reply = Reply()
         GC.@preserve reply begin
-            @ccall libwgpu.wgpuBufferMapAsync(staging::Handle, MAP_MODE_READ::UInt64, 0::Csize_t, len::Csize_t,
+            @ccall libwgpu.wgpuBufferMapAsync(staging::Handle, MAP_MODE_READ::UInt64, 0::Csize_t, (4 + len)::Csize_t,
                 reply_info(@cfunction(on_map, Cvoid, (UInt32, StringView, Ptr{Cvoid}, Ptr{Cvoid})), reply)::CallbackInfo)::Future
             check(ex)
             # wgpu.h says WGPUBool, the implementation takes and returns a 1-byte Rust bool
@@ -492,11 +494,12 @@ function heap_read(ex::NativeExecutor, offset::Integer, len::Integer)
                 throw(WebGPUError("the queue is not empty after a waiting poll"))
             await(ex.instance, reply, "mapping the read-back buffer")
         end
-        out = Vector{UInt8}(undef, len)
-        unsafe_copyto!(pointer(out), Ptr{UInt8}(@ccall libwgpu.wgpuBufferGetConstMappedRange(staging::Handle, 0::Csize_t, len::Csize_t)::Ptr{Cvoid}), len)
+        mapped = Ptr{UInt8}(@ccall libwgpu.wgpuBufferGetConstMappedRange(staging::Handle, 0::Csize_t, (4 + len)::Csize_t)::Ptr{Cvoid})
+        flag = unsafe_load(Ptr{UInt32}(mapped))
+        GC.@preserve out unsafe_copyto!(Ptr{UInt8}(pointer(out)), mapped + 4, len)
         @ccall libwgpu.wgpuBufferUnmap(staging::Handle)::Cvoid
         check(ex)
-        out
+        flag
     finally
         @ccall libwgpu.wgpuBufferDestroy(staging::Handle)::Cvoid
         @release Buffer staging

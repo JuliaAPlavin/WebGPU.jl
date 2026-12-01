@@ -75,7 +75,7 @@ async function main() {
   for (const [k, n] of expected.bench_sizes.entries()) {
     const [len, ms] = await timed(x.bench, BigInt(n));
     const ns = int64s(result(len));
-    if (ns[6] !== 1) fail(`bench ${n}: the arrays differ`);
+    if (ns[3] !== 1) fail(`bench ${n}: the arrays differ`);
     report.timings.bench.push({ n, call_ms: ms, ns, native_ns: expected.native_bench[k] });
   }
   const closed = await x.finish();

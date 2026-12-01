@@ -19,11 +19,12 @@ end
         @test Array(a) isa Array{eltype(x),length(dims)}
         WebGPU.free(a)
     end
-    # the bytes on the device: the host's layout, the padding of a Particle (bytes 12:15) zero
+    # the bytes on the device: the host's layout, the padding of a Particle (bytes 12:15) unspecified
     a = WebGPUArray(dev, [Particle(Point(1, 2), 3, 4)])
-    @test WebGPU.heap_read(dev.executor, a.offset, 24) ==
-          [0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00, 0x00,
-           0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    b = zeros(UInt8, 24)
+    @test WebGPU.heap_read!(b, dev.executor, a.offset) == 0
+    @test b[[1:12; 17:24]] == [0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40,
+                               0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
     WebGPU.free(a)
     # element types are checked at construction
     for x in (Float64[1], [true], Int8[1], Int16[1], Union{Int32,Float32}[Int32(1)], [(1.0f0, true)], [Ref(1)])

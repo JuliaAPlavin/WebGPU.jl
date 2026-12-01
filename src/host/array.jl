@@ -26,13 +26,10 @@ WebGPUArray{T}(::UndefInitializer, device::Device, dims::Dims{N}) where {T,N} = 
 nbytes(::Type{T}, dims::Dims) where {T} = max(sizeof(T) * prod(dims), 4)
 nbytes(x::WebGPUArray{T}) where {T} = nbytes(T, x.dims)
 
+# an `Array` as it is, other arrays as an `Array` of their elements
 function WebGPUArray(device::Device, x::AbstractArray{T,N}) where {T,N}
     a = WebGPUArray{T,N}(undef, device, size(x))
-    bytes = zeros(UInt8, nbytes(a))
-    for (i, v) in enumerate(x)
-        store_bytes!(bytes, (i - 1) * sizeof(T), v)
-    end
-    heap_write(device.executor, a.offset, bytes)
+    heap_write(device.executor, a.offset, convert(Array, x))
     a
 end
 
@@ -72,14 +69,10 @@ Base.showerror(io::IO, ::KernelError) =
 """Read the array back, after every kernel launched before; throw a `KernelError` if one of them threw."""
 function Base.Array{T,N}(x::WebGPUArray{T,N}) where {T,N}
     ex = x.device.executor
-    if !iszero(load_bytes(UInt32, heap_read(ex, 0, 4), 0))
-        heap_write(ex, 0, zeros(UInt8, 4))
-        throw(KernelError())
-    end
-    bytes = heap_read(ex, heap_offset(x), nbytes(x))
     out = Array{T,N}(undef, x.dims)
-    for i in eachindex(out)
-        out[i] = load_bytes(T, bytes, (i - 1) * sizeof(T))
+    if !iszero(heap_read!(out, ex, heap_offset(x)))
+        heap_write(ex, 0, UInt32[0])
+        throw(KernelError())
     end
     out
 end
