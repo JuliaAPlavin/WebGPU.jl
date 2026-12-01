@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+# for julia-actions/cache to delete the old caches it made
+permissions:
+  actions: write
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['min', '1']
+    steps:
+      - uses: actions/checkout@v7
+      # the runner has no GPU: Mesa's software Vulkan driver (lavapipe) is the adapter
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - uses: julia-actions/julia-runtest@v1
