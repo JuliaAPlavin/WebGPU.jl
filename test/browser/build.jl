@@ -1,7 +1,6 @@
 # The browser test's build: the expected results of app.jl's cases, natively, and its WebAssembly
 # module, compiled with the kernels it launches; both, with the page, into build/.
 using WebGPU
-using GPUCompiler, LLVM, GPUToolbox     # the compiler extension: kernels are compiled while WasmCodegen infers
 using WasmCodegen: WasmCodegen, Entry, Config
 
 include("app.jl")

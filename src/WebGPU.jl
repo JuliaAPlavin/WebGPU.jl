@@ -12,6 +12,7 @@ include("device/array.jl")
 include("device/kernel.jl")
 include("device/math.jl")
 include("compiler.jl")
+include("compiler/Compiler.jl")
 
 include("host/executor.jl")
 include("host/native.jl")
@@ -20,9 +21,6 @@ include("host/device.jl")
 include("host/array.jl")
 include("host/launch.jl")
 
-function __init__()
-    register_compiler_hint()
-    init_wgpu_native()
-end
+__init__() = init_wgpu_native()
 
 end

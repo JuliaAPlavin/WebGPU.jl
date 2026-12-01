@@ -54,11 +54,3 @@ end
     big = Int128(1)
     @test_throws "16-byte Int128" WebGPU.wgsl(Tuple{typeof(x -> x), A, A, typeof(big)})
 end
-
-@testitem "the compiler is an extension" begin
-    # without GPUCompiler, LLVM and GPUToolbox, `wgsl` has no methods, and says how to get them
-    project = dirname(Base.active_project())
-    code = "using WebGPU; try; WebGPU.wgsl(Tuple{}); catch e; showerror(stdout, e); end"
-    out = read(`$(Base.julia_cmd()) --startup-file=no --project=$project -e $code`, String)
-    @test occursin("MethodError", out) && occursin("load GPUCompiler, LLVM and GPUToolbox", out)
-end

@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "9836980ce8b4c417096aa8c0759af32cb26c0737"
+project_hash = "a1c322fd4ad5befec859d608d567fbbe542dcead"
 
 [[deps.AbstractTrees]]
 git-tree-sha1 = "2d9c9a55f9c93e8887ad391fbae72f8ef55e1177"
@@ -370,14 +370,10 @@ uuid = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
 version = "0.1.0"
 
 [[deps.WebGPU]]
-deps = ["Adapt", "Downloads", "SHA", "Scratch"]
+deps = ["Adapt", "Downloads", "GPUCompiler", "GPUToolbox", "LLVM", "SHA", "Scratch"]
 path = "../.."
 uuid = "dad199e3-5799-4fab-9790-d33d234725f6"
 version = "0.1.0"
-weakdeps = ["GPUCompiler", "GPUToolbox", "LLVM"]
-
-    [deps.WebGPU.extensions]
-    WebGPUCompilerExt = ["GPUCompiler", "GPUToolbox", "LLVM"]
 
 [[deps.Zlib_jll]]
 deps = ["Libdl"]

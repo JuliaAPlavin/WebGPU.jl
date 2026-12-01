@@ -14,9 +14,6 @@ The shader's interface:
 - entry point `main`, `@workgroup_size(64)`, dispatched as a 2-D grid of workgroups covering
   `length(out)` invocations: invocation `(x, y)` of the grid computes element
   `x + y * 64 * num_workgroups.x + 1`.
-
-Implemented by the extension `WebGPUCompilerExt`, which loading GPUCompiler, LLVM and GPUToolbox
-enables.
 """
 function wgsl end
 
@@ -45,10 +42,3 @@ device's methods, so also for functions that read device arrays. A constant of t
 like [`kernel_info`](@ref).
 """
 function result_eltype end
-
-function register_compiler_hint()
-    Base.Experimental.register_error_hint(MethodError) do io, exc, _, _
-        exc.f in (wgsl, wgsl_info, kernel_info, result_eltype) && isempty(methods(exc.f)) &&
-            print(io, "\nThe WGSL compiler is the extension WebGPUCompilerExt: load GPUCompiler, LLVM and GPUToolbox to enable it.")
-    end
-end

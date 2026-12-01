@@ -22,7 +22,7 @@ GPUCompiler.method_tables(::WGSLJob) = (WebGPU.method_table, GPUToolbox.Overlays
                                        GPUToolbox.Overlays.int128_overrides, GPUToolbox.Overlays.throw_overrides)
 
 module Runtime
-    import WebGPU
+    import ...WebGPU
     exception_site(::Int32) = WebGPU.raise_error()
     report_oom(::Csize_t) = WebGPU.raise_error()
 end

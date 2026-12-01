@@ -1,6 +1,5 @@
 @testmodule Harness begin
     using WebGPU, Test
-    using GPUCompiler, LLVM, GPUToolbox     # the compiler extension
 
     # ---- shader execution: the one function that runs WGSL ----
 

@@ -1,6 +1,5 @@
 @testmodule Runtime begin
     using WebGPU
-    using GPUCompiler, LLVM, GPUToolbox     # the compiler extension
     const dev = WebGPU.Device(WebGPU.NativeExecutor; heap_size = 64 * 2^20)
     export dev
 end
@@ -311,15 +310,4 @@ end
     @test_opt Array(b)
     @test_opt WebGPU.free(b)
     @test_opt WebGPU.Device(WebGPU.NativeExecutor; heap_size = 4096)
-end
-
-@testitem "without the compiler extension, launching says what to load" begin
-    project = dirname(Base.active_project())
-    code = """using WebGPU; d = WebGPU.Device(WebGPU.NativeExecutor; heap_size = 4096); x = WebGPUArray(d, Float32[1])
-              try; map(x -> x + 1, x); catch e; showerror(stdout, e); end
-              println("\n---")
-              try; map!(x -> x + 1, x, x); catch e; showerror(stdout, e); end"""
-    out = split(read(`$(Base.julia_cmd()) --startup-file=no --project=$project -e $code`, String), "\n---\n")
-    @test occursin("MethodError: no method matching result_eltype", out[1]) && occursin("load GPUCompiler, LLVM and GPUToolbox", out[1])
-    @test occursin("MethodError: no method matching kernel_info", out[2]) && occursin("load GPUCompiler, LLVM and GPUToolbox", out[2])
 end

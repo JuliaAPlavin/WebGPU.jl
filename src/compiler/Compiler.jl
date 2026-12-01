@@ -1,6 +1,8 @@
-module WebGPUCompilerExt
+# The WGSL compiler: Julia -> LLVM IR (GPUCompiler) -> WGSL. It adds the methods of `wgsl`,
+# `wgsl_info`, `kernel_info` and `result_eltype` (src/compiler.jl).
+module Compiler
 
-using WebGPU
+using ..WebGPU: WebGPU
 using GPUCompiler: GPUCompiler, CompilerJob
 using GPUToolbox: GPUToolbox
 using LLVM: LLVM
