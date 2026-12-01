@@ -47,6 +47,7 @@ export async function openPage({ root, page = 'index.html', flags = [], profile,
   profile ??= mkdtempSync(join(tmpdir(), 'browserexp-prof-'));
   const logs = [];
   const args = [...flags, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run',
+    '--password-store=basic',   // not the desktop keyring, which a page load would wait for
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'];
   const proc = spawn(CHROME, args, { stdio: ['ignore', 'pipe', 'pipe'], env: env ?? process.env });
   const errOut = stderrLog ? createWriteStream(stderrLog, { flags: 'a' }) : null;
