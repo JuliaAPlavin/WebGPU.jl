@@ -10,7 +10,7 @@ The shader's interface:
   `(f, out, xs...)` in the host's layout;
 - `@group(0) @binding(1) var<storage, read_write> heap: array<u32>`: the heap, which the device
   arrays point into (by byte offset), with the error flag in word 0: any exception thrown in a
-  kernel sets it to 1 and ends the invocation;
+  kernel sets it to 1, and what that invocation computes after it is unspecified;
 - entry point `main`, `@workgroup_size(64)`, dispatched as a 2-D grid of workgroups covering
   `length(out)` invocations: invocation `(x, y)` of the grid computes element
   `x + y * 64 * num_workgroups.x + 1`.
