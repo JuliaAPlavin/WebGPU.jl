@@ -84,8 +84,6 @@ Chromium has. The revisions of WasmCodegen.jl this is tested with are those of
 - `Float32` math is WGSL's builtins where WGSL has one, with their accuracy.
 - An exception thrown in a kernel surfaces at the next read (`Array(x)`, `adapt(Array, x)`) as a
   `WebGPU.KernelError`; the device stays usable.
-- Kernels are compiled once per Julia session: after redefining a function that a kernel calls,
-  restart Julia.
 - Device memory is released by `WebGPU.free(x)`, or with the whole device by `close(dev)`.
 - Natively, wgpu-native is downloaded on first use; Linux x86_64 only for now.
 - Natively, `rem` of negative `Int8`–`Int32` can be wrong on NVIDIA and OpenGL: a wgpu bug, fixed

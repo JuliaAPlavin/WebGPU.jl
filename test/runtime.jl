@@ -267,6 +267,26 @@ end
     @test_throws "the executor is closed" map(v -> v - 1, x)
 end
 
+@testitem "kernels are recompiled after a method they call is redefined" setup = [Harness] begin
+    x = WebGPUArray(dev, Float32[1, 2, 3])
+    @eval inner(v) = v + 1
+    @eval outer(v) = inner(v)
+    # in the latest world, as at the REPL
+    launch() = Base.invokelatest(map, outer, x)
+    readback(y) = (r = Array(y); WebGPU.free(y); r)
+    @test readback(launch()) == [2, 3, 4]
+    @eval inner(v) = v + 100
+    @test readback(launch()) == [101, 102, 103]
+    @eval outer(v) = inner(v) * 2
+    @test readback(launch()) == [202, 204, 206]
+    # the element type of the result is inferred again: Int32(1) * 2 is an Int64
+    @eval inner(v) = Int32(1)
+    y = launch()
+    @test eltype(y) == Int64
+    @test readback(y) == [2, 2, 2]
+    WebGPU.free(x)
+end
+
 @testitem "launches and reads dispatch statically" setup = [Harness, DataTypes] begin
     using JET
     x = rand(Float32, 10)

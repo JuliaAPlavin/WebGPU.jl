@@ -7,9 +7,6 @@ const RESERVED_BYTES = 4
 A GPU through an executor of type `E` ([`NativeExecutor`](@ref), or [`JSExecutor`](@ref) in the
 browser), with a heap of `heap_size` bytes that holds every [`WebGPUArray`](@ref) on it. Release
 with `close`.
-
-Kernels are compiled once per Julia session: after redefining a function that a kernel calls,
-restart Julia.
 """
 struct Device{E,P}
     executor::E

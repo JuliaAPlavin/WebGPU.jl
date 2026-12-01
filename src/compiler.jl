@@ -29,8 +29,8 @@ function wgsl_info end
     WebGPU.kernel_info(TT::Type{<:Tuple}) -> (wgsl, key)
 
 [`wgsl`](@ref)`(TT)` and its hash, the key of its pipeline: constants of the calling code,
-compiled when it is, in its world. A generated function, so a kernel is compiled once per
-session: redefining a function it calls takes a restart of Julia.
+compiled when it is, in its world. A generated function, recompiled after a method it calls is
+redefined.
 """
 function kernel_info end
 

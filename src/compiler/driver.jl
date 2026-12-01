@@ -56,12 +56,18 @@ function device_return_type(@nospecialize(F::Type), @nospecialize(Xs::Type{<:Tup
     something(Core.Compiler.typeinf_type(GPUCompiler.get_interpreter(job), job.source), Any)
 end
 
-# generators run in the world of their definition, which only sees the caller's methods through `world`
+# Generators run in the world of their definition, which only sees the caller's methods through
+# `world`. Each result has an edge to the method instance it was compiled from, as Enzyme's
+# generated `deferred_id_codegen` does: redefining a method that the compilation inferred
+# invalidates that code, and through the edge, the result.
 function kernel_info_generator(world::UInt, source, self, TT)
     @nospecialize
-    wgsl = WebGPU.wgsl(TT.parameters[1]; world)
+    T = TT.parameters[1]
+    wgsl = WebGPU.wgsl(T; world)
     stub = Core.GeneratedFunctionStub(identity, Core.svec(:kernel_info, :TT), Core.svec())
-    stub(world, source, :(($wgsl, $(hash(wgsl)))))
+    ci = stub(world, source, :(($wgsl, $(hash(wgsl)))))
+    ci.edges = Core.svec(GPUCompiler.methodinstance(typeof(WebGPU.entry), Tuple{Type{T}}, world))
+    ci
 end
 @eval function WebGPU.kernel_info(TT)
     $(Expr(:meta, :generated_only))
@@ -72,7 +78,9 @@ function result_eltype_generator(world::UInt, source, self, F, Xs)
     @nospecialize
     T = device_return_type(F.parameters[1], Xs.parameters[1], world)
     stub = Core.GeneratedFunctionStub(identity, Core.svec(:result_eltype, :F, :Xs), Core.svec())
-    stub(world, source, QuoteNode(T))
+    ci = stub(world, source, QuoteNode(T))
+    ci.edges = Core.svec(GPUCompiler.methodinstance(F.parameters[1], Xs.parameters[1], world))
+    ci
 end
 @eval function WebGPU.result_eltype(F, Xs)
     $(Expr(:meta, :generated_only))
