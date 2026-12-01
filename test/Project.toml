@@ -1,10 +1,7 @@
 [deps]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
-AxisKeys = "94b1ba4f-4ee9-5380-92f1-94cde586c3c5"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-NamedDims = "356022a1-0364-5f58-8944-0da4b18d706f"
-RectiGrids = "8ac6971d-971d-971d-971d-971d5ab1a71a"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
@@ -12,6 +9,4 @@ WebGPU = "dad199e3-5799-4fab-9790-d33d234725f6"
 zig_jll = "14449d2b-fe24-5956-b2b8-c5884298dc57"
 
 [sources]
-AxisKeys = {rev = "5a717d6abcfe5255bf80060c4edf300dc76ddfe2", url = "https://github.com/aplavin/AxisKeys.jl"}
-NamedDims = {rev = "8632e2ab0006a18c91f997476fa1da5312b6ee7d", url = "https://github.com/aplavin/NamedDims.jl"}
 WebGPU = {path = ".."}

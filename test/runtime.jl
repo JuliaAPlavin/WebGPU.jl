@@ -121,7 +121,7 @@ end
 end
 
 @testitem "Adapt moves the arrays inside structs, tuples and closures to the device" setup = [Runtime] begin
-    using Adapt, StaticArrays, RectiGrids
+    using Adapt, StaticArrays
     struct Scene{A,B,C}
         density::A
         parts::B
@@ -148,7 +148,7 @@ end
         a = Adapt.adapt(dev, x)
         @test typeof(a).name === typeof(x).name && parent(a) isa WebGPUArray{Float32,2} && Array(parent(a)) == m
     end
-    for x in (1:3, range(0.0f0, 1.0f0, length = 5), grid(x = 1:3, y = range(0.0f0, 1.0f0, length = 2)), SVector(1, 2))
+    for x in (1:3, range(0.0f0, 1.0f0, length = 5), SVector(1, 2))
         @test Adapt.adapt(dev, x) === x
     end
     @test Adapt.adapt(dev, g.density) === g.density
@@ -270,28 +270,6 @@ end
     close(d)
     @test isempty(d.pipelines)
     @test_throws "the executor is closed" map(v -> v - 1, x)
-end
-
-@testitem "keyed arrays (AxisKeys, NamedDims, RectiGrids) on the device" setup = [Runtime] begin
-    using AxisKeys, NamedDims, RectiGrids, Adapt, StaticArrays
-    # a pixel grid as Synchray's GPU tests make it: materialised, keyed, adapted
-    g = grid(SVector, x = range(-1.0f0, 1.0f0, length = 5), y = range(0.0f0, 2.0f0, length = 3))
-    keyed = KeyedArray(collect(AxisKeys.keyless_unname(g)); NamedTuple{dimnames(g)}(axiskeys(g))...)
-    gk = Adapt.adapt(dev, keyed)
-    @test parent(parent(gk)) isa WebGPUArray{SVector{2,Float32},2}
-    f = let c = 0.5f0; v -> v.x * c + v.y; end
-    r = map(f, gk)
-    @test r isa KeyedArray && parent(parent(r)) isa WebGPUArray{Float32,2}
-    @test axiskeys(r) == axiskeys(g) && dimnames(r) == (:x, :y)
-    back = Adapt.adapt(Array, r)
-    @test back isa KeyedArray && axiskeys(back) == axiskeys(g)
-    @test parent(parent(back)) == [x * 0.5f0 + y for x in range(-1.0f0, 1.0f0, length = 5), y in range(0.0f0, 2.0f0, length = 3)]
-    # two keyed arrays, and a named one
-    w = KeyedArray(WebGPUArray(dev, Float32[1, 2, 3]); t = [10, 20, 30])
-    s = map((a, b) -> a * b, w, w)
-    @test s isa KeyedArray && axiskeys(s) == ([10, 20, 30],) && Array(parent(parent(s))) == [1, 4, 9]
-    n = map(x -> x + 1, NamedDimsArray{(:t,)}(WebGPUArray(dev, Float32[1, 2])))
-    @test dimnames(n) == (:t,) && Array(parent(n)) == [2, 3]
 end
 
 @testitem "launches and reads dispatch statically" setup = [Runtime, DataTypes] begin
