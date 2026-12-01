@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "23e92e44c4844e68a9a46af4a9b294bf8422b554"
+project_hash = "9836980ce8b4c417096aa8c0759af32cb26c0737"
 
 [[deps.AbstractTrees]]
 git-tree-sha1 = "2d9c9a55f9c93e8887ad391fbae72f8ef55e1177"
@@ -24,6 +24,10 @@ version = "4.8.0"
     [deps.Adapt.weakdeps]
     SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
     StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+
+[[deps.ArgTools]]
+uuid = "0dad84c5-d112-42e6-8d28-ef12dabb789f"
+version = "1.1.2"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -68,6 +72,11 @@ version = "1.5.5+2"
 deps = ["Printf"]
 uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
 version = "1.11.0"
+
+[[deps.Downloads]]
+deps = ["ArgTools", "FileWatching", "LibCURL", "NetworkOptions"]
+uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
+version = "1.7.0"
 
 [[deps.ExprTools]]
 git-tree-sha1 = "d2e49e7efd29719d6f28b891b0e0e159daa9d2b4"
@@ -114,11 +123,10 @@ version = "0.2.0"
 
 [[deps.IRStructurizer]]
 deps = ["AbstractTrees", "Compiler", "MLStyle", "PrecompileTools"]
-git-tree-sha1 = "ad43b7e17772724c47059a3035207e7f4eeb017a"
-repo-rev = "0c96648625e053b519fed8b88f9c5218241be626"
-repo-url = "https://github.com/maleadt/IRStructurizer.jl"
+git-tree-sha1 = "42e292c963f044af084312fb605e19e2257ef848"
+registries = "General"
 uuid = "93e32bba-5bb8-402b-805d-ffb066edee93"
-version = "0.7.0"
+version = "0.8.0"
 
 [[deps.InteractiveUtils]]
 deps = ["Markdown"]
@@ -172,6 +180,21 @@ registries = "General"
 uuid = "6206cf0b-f360-5984-af49-5437264c140e"
 version = "1.0.3+0"
 
+[[deps.LibCURL]]
+deps = ["LibCURL_jll", "MozillaCACerts_jll"]
+uuid = "b27032c2-a3e7-50c8-80cd-2d36dbcbfd21"
+version = "1.0.0"
+
+[[deps.LibCURL_jll]]
+deps = ["Artifacts", "CompilerSupportLibraries_jll", "LibSSH2_jll", "Libdl", "OpenSSL_jll", "Zlib_jll", "Zstd_jll", "nghttp2_jll"]
+uuid = "deac9b47-8bc7-5906-a0fe-35ac56dc84c0"
+version = "8.22.0+0"
+
+[[deps.LibSSH2_jll]]
+deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl", "OpenSSL_jll", "Zlib_jll"]
+uuid = "29816b5a-b9ab-546f-933c-edad1886dfa8"
+version = "1.11.104+0"
+
 [[deps.LibTracyClient_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
 git-tree-sha1 = "d4e20500d210247322901841d4eafc7a0c52642d"
@@ -203,10 +226,23 @@ deps = ["Base64", "JuliaSyntaxHighlighting", "StyledStrings"]
 uuid = "d6f4376e-aef5-505a-96c1-9c027394607a"
 version = "1.11.0"
 
+[[deps.MozillaCACerts_jll]]
+uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
+version = "2026.10.20"
+
+[[deps.NetworkOptions]]
+uuid = "ca575930-c2e3-43a9-ace4-1e988b2c1908"
+version = "1.3.0"
+
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
 version = "0.3.30+0"
+
+[[deps.OpenSSL_jll]]
+deps = ["Artifacts", "Libdl"]
+uuid = "458c3c95-2e84-50aa-8efc-19380b2a3a95"
+version = "3.5.8+0"
 
 [[deps.Parsers]]
 deps = ["Dates", "PrecompileTools"]
@@ -321,18 +357,20 @@ version = "1.11.0"
 [[deps.WasmBuilder]]
 git-tree-sha1 = "4e1c163048b8fa5c90d5dbd1e6f799fcf32d971b"
 repo-rev = "1f60e01ad8cc9e753686c3ae2b4bdd16d5834d88"
-repo-url = "git@github.com:aplavin/WasmBuilder.jl.git"
+repo-url = "https://github.com/aplavin/WasmBuilder.jl"
 uuid = "c3e9a8f2-6b1d-4f7a-8e25-1a9d3b7c4e60"
 version = "0.1.1"
 
 [[deps.WasmCodegen]]
 deps = ["Binaryen_jll", "IRStructurizer", "Parsers", "WasmBuilder"]
-path = "../../../WasmCodegen"
+git-tree-sha1 = "49fdd91e02d018aebd74efd1f50bc195e0a06594"
+repo-rev = "89c232f41bbf311a02f878b1ace84dcb84261776"
+repo-url = "https://github.com/aplavin/WasmCodegen.jl"
 uuid = "5b0f1d7e-3c2a-4e8b-9a61-7d2f4c8e1a93"
 version = "0.1.0"
 
 [[deps.WebGPU]]
-deps = ["Adapt"]
+deps = ["Adapt", "Downloads", "SHA", "Scratch"]
 path = "../.."
 uuid = "dad199e3-5799-4fab-9790-d33d234725f6"
 version = "0.1.0"
@@ -341,10 +379,25 @@ weakdeps = ["GPUCompiler", "GPUToolbox", "LLVM"]
     [deps.WebGPU.extensions]
     WebGPUCompilerExt = ["GPUCompiler", "GPUToolbox", "LLVM"]
 
+[[deps.Zlib_jll]]
+deps = ["Libdl"]
+uuid = "83775a58-1f1d-513f-b197-d71354ab007a"
+version = "1.3.2+0"
+
+[[deps.Zstd_jll]]
+deps = ["CompilerSupportLibraries_jll", "Libdl"]
+uuid = "3161d3a3-bdf6-5164-811a-617609db77b4"
+version = "1.5.7+1"
+
 [[deps.libblastrampoline_jll]]
 deps = ["Artifacts", "Libdl"]
 uuid = "8e850b90-86db-534c-a0d3-1478176c7d93"
 version = "5.15.0+0"
+
+[[deps.nghttp2_jll]]
+deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
+uuid = "8e850ede-7688-5339-a07c-302acd2aaf8d"
+version = "1.70.0+0"
 
 [[deps.tree_sitter_gcn_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]
