@@ -1,10 +1,4 @@
-@testmodule Runtime begin
-    using WebGPU
-    const dev = WebGPU.Device(WebGPU.NativeExecutor; heap_size = 64 * 2^20)
-    export dev
-end
-
-@testitem "upload and read back every kind of element, in any number of dimensions" setup = [Runtime, DataTypes] begin
+@testitem "upload and read back every kind of element, in any number of dimensions" setup = [Harness, DataTypes] begin
     using StaticArrays
     samples(i) = (Float32(i) / 3, Int32(-i), UInt32(i) << 20, Int64(i) << 40, UInt64(i) * 0x0123456789abcdef,
                  Point(i, -i), Particle(Point(i, 2i), 0.5f0 * i, -i), (UInt64(i) << 33, Int32(i), Float32(-i)),
@@ -33,7 +27,7 @@ end
     @test_throws "negative dimensions" WebGPUArray{Float32}(undef, dev, (2, -1))
 end
 
-@testitem "map and map!: arguments, closures and element types" setup = [Runtime, DataTypes] begin
+@testitem "map and map!: arguments, closures and element types" setup = [Harness, DataTypes] begin
     using StaticArrays
     xs = Float32[-2, -0.5, 0, 1, 3.5]
     ns = Int32[1, -2, 3, -4, 5]
@@ -46,6 +40,7 @@ end
     @test Array(y) == Float32[-3, 0, 1, 3, 8]
     @test Array(map((x, n) -> x * n, gx, gn)) == Float32[-2, 1, 0, -4, 17.5]
     @test Array(map((x, n, p) -> p.position.x + x - n, gx, gn, gp)) == Float32[-2, 3.5, 0, 9, 3.5]
+    @test Array(map((a, b, c, d) -> a + b + c + d, gx, gx, gx, gx)) == 4xs
     # structs, tuples and static vectors in and out
     q = map(p -> Particle(Point(p.position.y, p.position.x), 2p.mass, p.id + 1), gp)
     @test eltype(q) == Particle
@@ -56,13 +51,6 @@ end
     w = map((v, x) -> v * x + SVector(1.0f0, 0.0f0, 0.0f0), gv, gx)
     @test eltype(w) == SVector{3,Float32}
     @test Array(w) == [SVector{3,Float32}(i * xs[i] + 1, -i * xs[i], 2i * xs[i]) for i in 1:5]
-    # closures capturing scalars, structs and tuples
-    let k = 2.5f0, p = Point(3, 4), s = Settings(true, Int8(-3), 0.5f0, Int16(300), 0x07, -(1 << 40)), tup = (Point(1, 2), Int8(9), true)
-        @test Array(map(x -> x * k + p.y, gx)) == xs .* 2.5f0 .+ 4
-        @test Array(map(x -> s.enabled ? x * s.scale + s.level + s.count + s.offset + Float32(s.big >> 30) : -x, gx)) ==
-              xs .* 0.5f0 .+ (-3 + 300 + 7 - 1024)
-        @test Array(map(n -> n + tup[1].y + tup[2] + tup[3], gn)) == ns .+ 12
-    end
     # map! into an existing array, of another element type than f returns
     out = WebGPUArray{Int64}(undef, dev, (5,))
     @test map!((x, n) -> n * 3, out, gx, gn) === out
@@ -82,7 +70,7 @@ end
     foreach(WebGPU.free, (gx, gn, gp, gv, y, q, t, w, out, m, e))
 end
 
-@testitem "closures capturing device arrays, also nested in tuples and structs" setup = [Runtime] begin
+@testitem "closures capturing device arrays, also nested in tuples and structs" setup = [Harness, DataTypes] begin
     using Adapt
     struct Lookup{A}
         table::A
@@ -92,10 +80,17 @@ end
     table = WebGPUArray(dev, Float32[10, 20, 30, 40, 50])
     m = WebGPUArray(dev, Float32[1 2 3; 4 5 6])
     written = WebGPUArray(dev, zeros(Int64, 4))
+    points = WebGPUArray(dev, [Point(i, -i) for i in 1:5])
     is = WebGPUArray(dev, Int32[1, 3, 5, 2])
+    bad = WebGPUArray(dev, Int32[1, 6])
     out = WebGPUArray{Float32}(undef, dev, (4,))
-    let table = table, m = m, written = written, nested = (1.0f0, (m, Lookup(table, 0.5f0)))
+    let table = table, m = m, written = written, points = points, nested = (1.0f0, (m, Lookup(table, 0.5f0)))
         @test Array(map!(i -> table[i] + length(table), out, is)) == Float32[15, 35, 55, 25]
+        @test Array(map!(i -> points[6 - i].y, out, is)) == Float32[-5, -3, -1, -4]
+        # out of bounds throws, in 1-D and 2-D indexing; @inbounds skips the check
+        @test_throws WebGPU.KernelError Array(map(i -> table[i], bad))
+        @test_throws WebGPU.KernelError Array(map(j -> m[3, j], bad))
+        @test Array(map(i -> @inbounds(table[i]), bad))[1] == 10
         @test Array(map!(i -> nested[2][2].table[6 - i] * nested[2][2].scale + nested[2][1][2, 1] + nested[1], out, is)) ==
               Float32[25 + 5, 15 + 5, 5 + 5, 20 + 5]
         # writing into a captured array
@@ -117,10 +112,10 @@ end
         @test_throws "the inferred element type of the result, Float64, cannot be the element type of a WebGPUArray" map(i -> Float64(table[i]), is)
         @test_throws "the inferred element type of the result, Union{Float32, Int32}, cannot be" map(i -> i > 2 ? table[i] : i, is)
     end
-    foreach(WebGPU.free, (table, m, written, is, out))
+    foreach(WebGPU.free, (table, m, written, points, is, bad, out))
 end
 
-@testitem "Adapt moves the arrays inside structs, tuples and closures to the device" setup = [Runtime] begin
+@testitem "Adapt moves the arrays inside structs, tuples and closures to the device" setup = [Harness] begin
     using Adapt, StaticArrays
     struct Scene{A,B,C}
         density::A
@@ -160,7 +155,7 @@ end
     end
 end
 
-@testitem "the heap allocator: first fit, reuse, merging, exhaustion, double free" setup = [Runtime] begin
+@testitem "the heap allocator: first fit, reuse, merging, exhaustion, double free" begin
     d = WebGPU.Device(WebGPU.NativeExecutor; heap_size = 4096)
     @test d.free == [4:4095]               # word 0 is the error flag
     a = WebGPUArray{Float32}(undef, d, (250,))
@@ -200,7 +195,7 @@ end
     close(d)
 end
 
-@testitem "arrays over more workgroups than a grid row has (2-D dispatch)" setup = [Runtime] begin
+@testitem "arrays over more workgroups than a grid row has (2-D dispatch)" setup = [Harness] begin
     @test WebGPU.grid(0) == (0, 0, 1)
     @test WebGPU.grid(65535 * 64) == (65535, 1, 1)
     @test WebGPU.grid(65535 * 64 + 1) == (65535, 2, 1)
@@ -212,7 +207,7 @@ end
     end
 end
 
-@testitem "exceptions in kernels surface at the next read, after which the device is usable" setup = [Runtime] begin
+@testitem "exceptions in kernels surface at the next read, after which the device is usable" setup = [Harness] begin
     xs = WebGPUArray(dev, Float32[1, 2, 7, 3])
     ys = map(x -> x > 5 ? throw(ArgumentError("too big")) : 2x, xs)
     @test_throws WebGPU.KernelError Array(ys)
@@ -227,7 +222,7 @@ end
     WebGPU.free(xs); WebGPU.free(ys)
 end
 
-@testitem "arrays of different devices do not mix" setup = [Runtime] begin
+@testitem "arrays of different devices do not mix" setup = [Harness] begin
     other = WebGPU.Device(WebGPU.NativeExecutor; heap_size = 4096)
     a, b = WebGPUArray(dev, Float32[1, 2]), WebGPUArray(other, Float32[3, 4])
     @test_throws "a WebGPUArray of another device" map(+, a, b)
@@ -241,7 +236,7 @@ end
     WebGPU.free(a)
 end
 
-@testitem "elements cannot be indexed one by one; show reads none" setup = [Runtime] begin
+@testitem "elements cannot be indexed one by one; show reads none" setup = [Harness] begin
     a = WebGPUArray(dev, Float32[1 2 3; 4 5 6])
     @test_throws "use Array(x)" a[1]
     @test_throws "use Array(x)" a[2, 3]
@@ -255,7 +250,7 @@ end
     @test similar(a) isa WebGPUArray{Float32,2} && size(similar(a)) == (2, 3)
 end
 
-@testitem "pipelines are cached by shader; argument blocks are limited" setup = [Runtime] begin
+@testitem "pipelines are cached by shader; argument blocks are limited" begin
     d = WebGPU.Device(WebGPU.NativeExecutor; heap_size = 2^16)
     x = WebGPUArray(d, Float32[1, 2, 3])
     scale(k) = v -> v * k
@@ -272,7 +267,7 @@ end
     @test_throws "the executor is closed" map(v -> v - 1, x)
 end
 
-@testitem "launches and reads dispatch statically" setup = [Runtime, DataTypes] begin
+@testitem "launches and reads dispatch statically" setup = [Harness, DataTypes] begin
     using JET
     x = rand(Float32, 10)
     a = WebGPUArray(dev, x)

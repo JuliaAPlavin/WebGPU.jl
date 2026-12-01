@@ -34,13 +34,11 @@ end
         f = cut(safe(op), T)
         @test gpu(f, Int64, as, bs) == map(f, as, bs)
     end
-    # division by zero and typemin ÷ -1 throw, which sets the flag
+    # division by zero and typemin ÷ -1 throw
     for T in (Int8, Int32, Int64, UInt32), (a, b) in ((7, 0), (typemin(T), -1))
         T <: Unsigned && b == -1 && continue
-        r = gpumap(cut(div, T), Int64, Int64[a], Int64[b])
-        @test r.flag == 1
+        @test_throws WebGPU.KernelError gpu(cut(div, T), Int64, Int64[a], Int64[b])
     end
-    @test gpumap(cut(rem, Int32), Int64, [5], [3]).flag == 0
 end
 
 @testitem "overflow wraps around" setup = [Harness] begin
@@ -54,12 +52,12 @@ end
 
 @testitem "checked integer arithmetic" setup = [Harness] begin
     @test gpu((a, b) -> Base.checked_add(a, b), Int64, [1, 2], [3, typemax(Int64) - 2]) == [4, typemax(Int64)]
-    @test gpumap((a, b) -> Base.checked_add(a, b), Int64, [typemax(Int64)], [1]).flag == 1
-    @test gpumap((a, b) -> Base.checked_mul(a, b), Int32, Int32[1 << 20], Int32[1 << 12]).flag == 1
+    @test_throws WebGPU.KernelError gpu((a, b) -> Base.checked_add(a, b), Int64, [typemax(Int64)], [1])
+    @test_throws WebGPU.KernelError gpu((a, b) -> Base.checked_mul(a, b), Int32, Int32[1 << 20], Int32[1 << 12])
     @test gpu((a, b) -> Base.checked_mul(a, b), Int32, Int32[1 << 10, -7], Int32[1 << 12, 9]) == Int32[1 << 22, -63]
-    @test gpumap(x -> Int32(x), Int32, [1 << 40]).flag == 1         # InexactError
+    @test_throws WebGPU.KernelError gpu(x -> Int32(x), Int32, [1 << 40])         # InexactError
     @test gpu(x -> Int32(x), Int32, [-5, 1 << 30]) == Int32[-5, 1 << 30]
-    @test gpumap(x -> UInt32(x), UInt32, Int32[-1]).flag == 1
+    @test_throws WebGPU.KernelError gpu(x -> UInt32(x), UInt32, Int32[-1])
 end
 
 @testitem "multiplication with overflow of every width" setup = [Harness, IntegerInputs] begin

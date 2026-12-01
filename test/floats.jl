@@ -116,9 +116,9 @@ end
         @test gpu(f, UInt32, xs, ys) == map(f, xs, ys)
     end
     # throwing conversions
-    @test gpumap(x -> Int32(x), Int32, Float32[1.5]).flag == 1
-    @test gpumap(x -> trunc(Int32, x), Int32, Float32[3f9]).flag == 1
-    @test gpumap(x -> trunc(Int32, x), Int32, Float32[NaN]).flag == 1
+    @test_throws WebGPU.KernelError gpu(x -> Int32(x), Int32, Float32[1.5])
+    @test_throws WebGPU.KernelError gpu(x -> trunc(Int32, x), Int32, Float32[3f9])
+    @test_throws WebGPU.KernelError gpu(x -> trunc(Int32, x), Int32, Float32[NaN])
     @test gpu(x -> trunc(Int32, x), Int32, Float32[-7.9, 2f9]) == Int32[-7, 2000000000]
     @test gpu(x -> Int64(x), Int64, Float32[-2f15, 1f18]) == [-1999999973982208, 999999984306749440]
 end

@@ -19,10 +19,7 @@
     export Point, Particle, Settings
 end
 
-@testitem "struct and tuple elements" setup = [Harness, DataTypes] begin
-    ps = [Particle(Point(i, -2i), 0.5f0 * i, i * 1_000_000_007) for i in 1:50]
-    out = gpu(p -> Particle(Point(p.position.y, p.position.x), p.mass * 2, p.id + 1), Particle, ps)
-    @test out == [Particle(Point(-2i, i), Float32(i), i * 1_000_000_007 + 1) for i in 1:50]
+@testitem "struct and tuple elements" setup = [Harness] begin
     ts = [(Int32(i), Float32(i) / 4, UInt64(i) << 40) for i in 1:20]
     @test gpu(t -> (t[3] >> 40, t[1] + Int32(1), t[2] * 2), Tuple{UInt64,Int32,Float32}, ts) ==
           [(UInt64(i), Int32(i + 1), Float32(i) / 2) for i in 1:20]
@@ -31,12 +28,6 @@ end
           [(b = Int32(-2i), a = Float32(i + 1)) for i in 1:10]
     @test gpu(x -> x * 3, Int64, [1, -(1 << 40), typemax(Int64) ÷ 3]) == [3, -3 << 40, typemax(Int64) ÷ 3 * 3]
     @test gpu(x -> x ⊻ 0xff00ff00ff00ff00, UInt64, UInt64[1, 2, 3]) == UInt64[1, 2, 3] .⊻ 0xff00ff00ff00ff00
-end
-
-@testitem "multiple arguments" setup = [Harness, DataTypes] begin
-    a = Float32.(1:100); b = Int32.(-50:49); c = [Point(i, i) for i in 1:100]
-    @test gpu((x, y, p) -> x * y + p.y, Float32, a, b, c) == map((x, y, p) -> x * y + p.y, a, b, c)
-    @test gpu((x, y, z, w) -> x + y + z + w, Float32, a, a, a, a) == 4a
 end
 
 @testitem "closures capturing scalars, structs and tuples" setup = [Harness, DataTypes] begin
@@ -54,37 +45,4 @@ end
         # many fields
         @test gpu(x -> x + big[64] - big[1], Float32, xs) == xs .+ 63
     end
-end
-
-@testitem "closures capturing device arrays" setup = [Harness, DataTypes] begin
-    heap = Heap()
-    table = Float32[10, 20, 30, 40, 50]
-    points = [Point(i, -i) for i in 1:5]
-    m = Float32[1 2 3; 4 5 6]
-    let dtable = device(heap, table), dpoints = device(heap, points), dm = device(heap, m), out = device(heap, zeros(Int64, 4))
-        is = Int32[1, 3, 5, 2]
-        f = i -> dtable[i] + dpoints[6 - i].y + length(dtable)
-        @test gpu(f, Float32, is; heap) == Float32[10 - 5 + 5, 30 - 3 + 5, 50 - 1 + 5, 20 - 4 + 5]
-        # 2-D indexing
-        @test gpu(j -> dm[2, j] - dm[1, j] + size(dm, 2), Float32, Int32[1, 2, 3]; heap) == [6, 6, 6]
-        # out of bounds sets the flag; @inbounds skips the check
-        @test gpumap(i -> dtable[i], Float32, Int32[1, 6]; heap).flag == 1
-        @test gpumap(i -> dtable[i], Float32, Int32[0]; heap).flag == 1
-        @test gpumap(j -> dm[3, j], Float32, Int32[1]; heap).flag == 1
-        r = gpumap(i -> @inbounds(dtable[i]), Float32, Int32[1, 6]; heap)
-        @test r.flag == 0 && r.out[1] == 10
-        # writing into a captured array
-        r = gpumap(i -> (out[i] = 7i; i), Int32, Int32[1, 2, 3, 4]; heap)
-        @test r.flag == 0 && hostarray(r.heap, out) == [7, 14, 21, 28]
-    end
-end
-
-@testitem "every element of large arrays, over a 2-D grid of workgroups" setup = [Harness] begin
-    n = 200_000
-    xs = collect(UInt32(1):UInt32(n))
-    # narrow rows, so that the grid has many of them
-    @test gpu(x -> x * 0x00000003, UInt32, xs; ngroups = groups(n; width = 7)) == xs .* 0x00000003
-    @test gpu(x -> x + 0x00000001, UInt32, xs) == xs .+ 0x00000001
-    n = 65535 * 64 + 1000           # more workgroups than a grid row can have
-    @test gpu(x -> x ⊻ 0x5a5a5a5a, UInt32, collect(UInt32(1):UInt32(n))) == collect(UInt32(1):UInt32(n)) .⊻ 0x5a5a5a5a
 end

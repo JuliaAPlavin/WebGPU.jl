@@ -1,4 +1,4 @@
-@testitem "generated identifiers" setup = [Harness] begin
+@testitem "generated identifiers" begin
     using StaticArrays
     A = WebGPUDeviceArray{SVector{3,Float32},1}
     src = WebGPU.wgsl(Tuple{typeof(v -> v * Float32(unsafe_trunc(Int64, v[1]) ÷ 3)), A, A})
@@ -34,10 +34,10 @@ end
         %b = udiv i32 %0, 0
         %r = add i32 %a, %b
         ret i32 %r""", Int32, Tuple{Int32}, x)
-    @test gpumap(shifted, Int32, ns).flag == 0
+    @test gpu(shifted, Int32, ns) isa Vector{Int32}
 end
 
-@testitem "WGSL limits are checked" setup = [Harness] begin
+@testitem "WGSL limits are checked" begin
     using StaticArrays
     # stack memory that LLVM cannot eliminate counts as function-scope variables
     A = WebGPUDeviceArray{Float32,1}

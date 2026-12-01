@@ -1,18 +1,14 @@
-@testitem "exceptions set the error flag" setup = [Harness] begin
+@testitem "assertions and Base's DomainErrors throw on the device" setup = [Harness] begin
     xs = Float32[1, 2, 7, 3]
-    # the other invocations write their results
-    r = gpumap(x -> x > 5 ? throw(ArgumentError("too big")) : 2x, Float32, xs)
-    @test r.flag == 1 && r.out[[1, 2, 4]] == Float32[2, 4, 6]
-    @test gpumap(x -> (@assert x < 5; x), Float32, xs).flag == 1
-    @test gpumap(x -> (@assert x < 5 "x is too big"; x), Float32, xs).flag == 1
-    @test gpumap(x -> x > 5 ? error("too big") : x, Float32, xs).flag == 1
-    @test gpumap(x -> sind(x * Inf32), Float32, xs).flag == 1          # DomainError
-    @test gpumap(x -> (@assert x < 50; x), Float32, xs).flag == 0
+    @test_throws WebGPU.KernelError gpu(x -> (@assert x < 5; x), Float32, xs)
+    @test_throws WebGPU.KernelError gpu(x -> (@assert x < 5 "x is too big"; x), Float32, xs)
+    @test_throws WebGPU.KernelError gpu(x -> sind(x * Inf32), Float32, xs)          # DomainError
     # no exception
-    @test gpumap(x -> sqrt(x), Float32, xs).flag == 0
+    @test gpu(x -> (@assert x < 50; x), Float32, xs) == xs
+    @test gpu(x -> sqrt(x), Float32, xs) isa Vector{Float32}
 end
 
-@testitem "unsupported constructs are rejected, naming what causes them" setup = [Harness] begin
+@testitem "unsupported constructs are rejected, naming what causes them" begin
     using StaticArrays
     A = WebGPUDeviceArray{Float32,1}
     message(f, args = (A,)) = try
@@ -39,7 +35,7 @@ end
     @test occursin("gpu_malloc", message(pick, (A, WebGPUDeviceArray{Int32,1})))
 end
 
-@testitem "unsupported argument and element types" setup = [Harness] begin
+@testitem "unsupported argument and element types" begin
     A = WebGPUDeviceArray{Float32,1}
     for T in (Float64, Bool, Int8, Int16, UInt16, Union{Int32,Float32}, Tuple{Float32,Bool}, Ref{Int32})
         @test_throws "cannot be the element type of a device array" WebGPUDeviceArray{T,1}(0x00000010, (0x00000004,))

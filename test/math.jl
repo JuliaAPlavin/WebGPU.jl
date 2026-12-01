@@ -46,7 +46,7 @@ end
     @test check((x, y) -> rad2deg(x), xs, ys; ulps = 1, domain = (x, y) -> abs(x) < 1f36)
     # no DomainErrors
     for f in (x -> asin(x), x -> sqrt(x), x -> log(x), x -> acosh(x), x -> x^0.5f0)
-        @test gpumap(f, Float32, Float32[-2]).flag == 0
+        @test gpu(f, Float32, Float32[-2]) isa Vector{Float32}
     end
 end
 
@@ -74,7 +74,7 @@ end
     @test check((x, y) -> rem2pi(x, RoundNearest), xs, ys; ulps = 2, domain = finite)
     @test check((x, y) -> mod2pi(x), xs, ys; ulps = 2, domain = finite)
     # exceptions of Base's code
-    @test gpumap(x -> sind(x), Float32, Float32[-Inf]).flag == 1
+    @test_throws WebGPU.KernelError gpu(x -> sind(x), Float32, Float32[-Inf])
 end
 
 @testitem "powers" setup = [Harness, MathInputs] begin
@@ -95,7 +95,7 @@ end
     @test check((x, y) -> @fastmath(x^3), xs, ys; ulps = 0)
     @test gpu((x, n) -> x^unsafe_trunc(Int32, n), Float32, Float32[0, -0.0, -2, -2, -2, 3], Float32[2, 3, 3, -1, -2, 0]) ==
           Float32[0, -0.0, -8, -0.5, 0.25, 1]
-    @test gpumap(x -> 2^x, Int64, [-1]).flag == 1                  # DomainError
+    @test_throws WebGPU.KernelError gpu(x -> 2^x, Int64, [-1])                  # DomainError
 end
 
 @testitem "min and max" setup = [Harness, MathInputs] begin
