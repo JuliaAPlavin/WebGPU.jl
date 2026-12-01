@@ -304,3 +304,7 @@ end
     @test_opt WebGPU.free(b)
     @test_opt WebGPU.Device(WebGPU.NativeExecutor; heap_size = 4096)
 end
+
+@testitem "JS_MODULE is the JavaScript module of the browser executor" begin
+    @test isfile(WebGPU.JS_MODULE) && occursin("export function webgpuImports(host)", read(WebGPU.JS_MODULE, String))
+end

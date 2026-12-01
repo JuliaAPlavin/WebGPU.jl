@@ -34,7 +34,7 @@ function build()
     c = WasmCodegen.compile(entries; config = Config(import_libraries = ["webgpu", "page"]))
     write(joinpath(OUT, "app.wasm"), c.bytes)
     cp(WasmCodegen.JS_HOST, joinpath(OUT, "julia.mjs"); force = true)
-    cp(joinpath(pkgdir(WebGPU), "js", "webgpu.mjs"), joinpath(OUT, "webgpu.mjs"); force = true)
+    cp(WebGPU.JS_MODULE, joinpath(OUT, "webgpu.mjs"); force = true)
     foreach(f -> cp(joinpath(HERE, "page", f), joinpath(OUT, f); force = true), readdir(joinpath(HERE, "page")))
     println("app.wasm: $(length(c.bytes)) bytes")
 end

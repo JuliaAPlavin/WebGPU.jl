@@ -3,6 +3,9 @@
 # call of the import `webgpu.name`, by the C ABI: an array is passed as a pointer and a byte length,
 # which JavaScript reads, or fills, as natively.
 
+"The path of js/webgpu.mjs, the JavaScript module whose `webgpuImports(host)` are the imports of a `JSExecutor`."
+const JS_MODULE = normpath(joinpath(@__DIR__, "..", "..", "js", "webgpu.mjs"))
+
 """
     JSExecutor(; heap_size)
 

@@ -50,7 +50,7 @@ c = WasmCodegen.compile(run, (Int64,); config = WasmCodegen.Config(import_librar
 mkpath("site")
 write("site/app.wasm", c.bytes)
 cp(WasmCodegen.JS_HOST, "site/julia.mjs"; force = true)
-cp(joinpath(pkgdir(WebGPU), "js", "webgpu.mjs"), "site/webgpu.mjs"; force = true)
+cp(WebGPU.JS_MODULE, "site/webgpu.mjs"; force = true)
 ```
 
 and the page, `site/index.html`, which shows `2000001`:
