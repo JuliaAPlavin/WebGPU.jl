@@ -1,0 +1,4 @@
+/Manifest.toml
+test/Manifest.toml
+/lib/libwgpu_native.so
+/lib/include/

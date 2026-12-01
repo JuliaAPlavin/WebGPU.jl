@@ -1,0 +1,22 @@
+name = "WebGPU"
+uuid = "dad199e3-5799-4fab-9790-d33d234725f6"
+authors = ["Alexander Plavin <alexander@plav.in>"]
+version = "0.1.0"
+
+[deps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+
+[weakdeps]
+GPUCompiler = "61eb1bfa-7361-4325-ad38-22787b887f55"
+GPUToolbox = "096a3bc2-3ced-46d0-87f4-dd12716f4bfc"
+LLVM = "929cbde3-209d-540e-8aea-75f648917ca0"
+
+[extensions]
+WebGPUCompilerExt = ["GPUCompiler", "GPUToolbox", "LLVM"]
+
+[compat]
+Adapt = "4"
+GPUCompiler = "2.25"
+GPUToolbox = "3.7"
+LLVM = "10.8"
+julia = "1.12"

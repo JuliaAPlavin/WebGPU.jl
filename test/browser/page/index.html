@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU.jl browser test</title>
+<script>
+// `run()`: the report of worker.js, which runs the test in a Web Worker
+window.run = () => new Promise((resolve) => {
+  const worker = new Worker('worker.js', { type: 'module' });
+  worker.onmessage = (e) => resolve(e.data);
+  worker.onerror = (e) => resolve({ ok: false, error: `worker error: ${e.message}` });
+});
+window.pageReady = true;
+</script>
