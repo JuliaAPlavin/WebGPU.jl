@@ -31,7 +31,6 @@ async function main() {
   const { info } = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   report.adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description,
                      isFallbackAdapter: info.isFallbackAdapter };
-  if (info.isFallbackAdapter !== false) fail(`the adapter is not known to be a hardware one: ${info.isFallbackAdapter}`);
   let t = performance.now();
   let last;  // the bytes of the last result, which the module gives by `page.result`
   const { instance } = await instantiate(await fetch('app.wasm'), {

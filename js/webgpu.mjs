@@ -42,7 +42,7 @@ export function webgpuImports(host) {
   }
 
   return {
-    // a high-performance hardware adapter's device, with the default limits
+    // a high-performance adapter's device, with the default limits
     create: new WebAssembly.Suspending(async () => {
       const ex = { device: null, errors: [], pending: [], lost: null, pipelines: [] };
       executors.set(++lastId, ex);
@@ -50,8 +50,6 @@ export function webgpuImports(host) {
         if (!navigator.gpu) throw new Error('this browser has no WebGPU');
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
         if (!adapter) throw new Error('no adapter is available');
-        if (adapter.info.isFallbackAdapter)
-          throw new Error(`only a software (fallback) adapter is available: ${adapter.info.description || adapter.info.vendor}`);
         ex.device = await adapter.requestDevice();
       } catch (e) {
         ex.errors.push(`requesting a device failed: ${e.message}`);

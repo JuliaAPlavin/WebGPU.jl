@@ -20,7 +20,7 @@ end
     fs = [(x, y) -> x + y, (x, y) -> x - y, (x, y) -> x * y, (x, y) -> -x, (x, y) -> abs(x), copysign, flipsign,
           (x, y) -> floor(x), (x, y) -> ceil(x), (x, y) -> trunc(x), (x, y) -> round(x),
           (x, y) -> round(x, RoundNearestTiesAway), (x, y) -> round(x, RoundNearestTiesUp), (x, y) -> round(x, RoundUp),
-          (x, y) -> round(x, RoundDown), (x, y) -> round(x, RoundToZero), (x, y) -> fma(x, y, 1.0f0), (x, y) -> muladd(x, y, x),
+          (x, y) -> round(x, RoundDown), (x, y) -> round(x, RoundToZero),
           (x, y) -> nextfloat(x), (x, y) -> prevfloat(x), (x, y) -> isfinite(x) & !iszero(x) ? significand(x) : x,
           (x, y) -> ifelse(x < y, x, y), (x, y) -> Float32(x == y), (x, y) -> Inf32 - x]
     # not tested: WGSL compilers fold `x * 0`, `x - x` and `(x + y) - y`, which differ for
@@ -28,6 +28,12 @@ end
     for f in fs
         g = (x, y) -> bits(f(x, y))
         @test all(same.(gpu(g, UInt32, xs, ys), map(g, xs, ys)))
+    end
+    # fma and muladd: WGSL's fma is as accurate as x * y + z, so rounded once or twice
+    for (f, once, twice) in (((x, y) -> fma(x, y, 1.0f0), (x, y) -> fma(x, y, 1.0f0), (x, y) -> x * y + 1.0f0),
+                             ((x, y) -> muladd(x, y, x), (x, y) -> fma(x, y, x), (x, y) -> x * y + x))
+        g = gpu((x, y) -> bits(f(x, y)), UInt32, xs, ys)
+        @test all(same.(g, bits.(once.(xs, ys))) .| same.(g, bits.(twice.(xs, ys))))
     end
     # WGSL's exact builtins, on the numbers where WGSL defines them: finite, and not both zero
     # (whose order WGSL leaves open)

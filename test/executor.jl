@@ -32,7 +32,7 @@ end
         (:CallbackInfo, :WGPURequestAdapterCallbackInfo), (:CallbackInfo, :WGPURequestDeviceCallbackInfo),
         (:CallbackInfo, :WGPUBufferMapCallbackInfo), (:CallbackInfo, :WGPUDeviceLostCallbackInfo),
         (:UncapturedErrorCallbackInfo, :WGPUUncapturedErrorCallbackInfo),
-        (:RequestAdapterOptions, :WGPURequestAdapterOptions), (:AdapterInfo, :WGPUAdapterInfo),
+        (:RequestAdapterOptions, :WGPURequestAdapterOptions),
         (:QueueDescriptor, :WGPUQueueDescriptor), (:DeviceDescriptor, :WGPUDeviceDescriptor), (:Limits, :WGPULimits),
         (:BufferDescriptor, :WGPUBufferDescriptor), (:BufferBindingLayout, :WGPUBufferBindingLayout),
         (:BindGroupLayoutEntry, :WGPUBindGroupLayoutEntry), (:BindGroupLayoutDescriptor, :WGPUBindGroupLayoutDescriptor),
@@ -46,7 +46,7 @@ end
     constants = [
         (:STYPE_SHADER_SOURCE_WGSL, :WGPUSType_ShaderSourceWGSL), (:CALLBACK_MODE_ALLOW_PROCESS_EVENTS, :WGPUCallbackMode_AllowProcessEvents),
         (:FEATURE_LEVEL_CORE, :WGPUFeatureLevel_Core), (:POWER_PREFERENCE_HIGH_PERFORMANCE, :WGPUPowerPreference_HighPerformance),
-        (:ADAPTER_TYPE_CPU, :WGPUAdapterType_CPU), (:STATUS_SUCCESS, :WGPUStatus_Success),
+        (:STATUS_SUCCESS, :WGPUStatus_Success),
         (:STATUS_SUCCESS, :WGPURequestAdapterStatus_Success), (:STATUS_SUCCESS, :WGPURequestDeviceStatus_Success),
         (:STATUS_SUCCESS, :WGPUMapAsyncStatus_Success),
         (:BUFFER_BINDING_STORAGE, :WGPUBufferBindingType_Storage), (:BUFFER_BINDING_READ_ONLY_STORAGE, :WGPUBufferBindingType_ReadOnlyStorage),

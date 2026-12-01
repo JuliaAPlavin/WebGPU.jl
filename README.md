@@ -87,5 +87,4 @@ Chromium has. The revisions of WasmCodegen.jl this is tested with are those of
 - Kernels are compiled once per Julia session: after redefining a function that a kernel calls,
   restart Julia.
 - Device memory is released by `WebGPU.free(x)`, or with the whole device by `close(dev)`.
-- A hardware adapter is required: software ones are rejected.
 - Natively, wgpu-native is downloaded on first use; Linux x86_64 only for now.

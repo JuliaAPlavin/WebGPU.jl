@@ -77,20 +77,6 @@ Base.@kwdef struct RequestAdapterOptions
     compatibleSurface::Handle = C_NULL
 end
 
-Base.@kwdef struct AdapterInfo
-    nextInChain::Ptr{Cvoid} = C_NULL
-    vendor::StringView = StringView()
-    architecture::StringView = StringView()
-    device::StringView = StringView()
-    description::StringView = StringView()
-    backendType::UInt32 = 0
-    adapterType::UInt32 = 0
-    vendorID::UInt32 = 0
-    deviceID::UInt32 = 0
-    subgroupMinSize::UInt32 = 0
-    subgroupMaxSize::UInt32 = 0
-end
-
 Base.@kwdef struct QueueDescriptor
     nextInChain::Ptr{Cvoid} = C_NULL
     label::StringView = StringView()
@@ -232,7 +218,6 @@ const STYPE_SHADER_SOURCE_WGSL = 0x00000002
 const CALLBACK_MODE_ALLOW_PROCESS_EVENTS = 0x00000002
 const FEATURE_LEVEL_CORE = 0x00000002
 const POWER_PREFERENCE_HIGH_PERFORMANCE = 0x00000002
-const ADAPTER_TYPE_CPU = 0x00000003
 const STATUS_SUCCESS = 0x00000001  # also the Success value of every async callback status enum
 const BUFFER_BINDING_STORAGE = 0x00000003
 const BUFFER_BINDING_READ_ONLY_STORAGE = 0x00000004
@@ -344,12 +329,6 @@ function init!(ex::NativeExecutor)
                                                   reply_info(request_cb, reply)::CallbackInfo)::Future
         ex.adapter = await(ex.instance, reply, "requesting an adapter").handle
     end
-    info = Ref(AdapterInfo())
-    @ccall(libwgpu.wgpuAdapterGetInfo(ex.adapter::Handle, info::Ref{AdapterInfo})::UInt32) == STATUS_SUCCESS ||
-        throw(WebGPUError("wgpuAdapterGetInfo failed"))
-    adapter_type, name = info[].adapterType, String(info[].device)
-    @ccall libwgpu.wgpuAdapterInfoFreeMembers(info[]::AdapterInfo)::Cvoid
-    adapter_type == ADAPTER_TYPE_CPU && throw(WebGPUError("only a software (CPU) adapter is available: $name"))
 
     desc = DeviceDescriptor(;
         deviceLostCallbackInfo = CallbackInfo(;

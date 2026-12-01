@@ -8,7 +8,7 @@
 
 The browser's WebGPU, for a Julia program compiled to WebAssembly by WasmCodegen with
 `Config(import_libraries = ["webgpu"])`, which js/webgpu.mjs provides the imports of. The
-executor has a device of its own, of a hardware adapter (software ones are rejected), with the
+executor has a device of its own, of a high-performance adapter, with the
 WebGPU default limits, and the zero-initialised heap buffer of `heap_size` bytes. Must be
 released with `close`.
 
