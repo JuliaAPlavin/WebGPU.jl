@@ -33,28 +33,28 @@ async function main() {
                      isFallbackAdapter: info.isFallbackAdapter };
   if (info.isFallbackAdapter !== false) fail(`the adapter is not known to be a hardware one: ${info.isFallbackAdapter}`);
   let t = performance.now();
-  const { instance } = await instantiate(await fetch('app.wasm'), { imports: (host) => ({ webgpu: webgpuImports(host) }) });
+  let last;  // the bytes of the last result, which the module gives by `page.result`
+  const { instance } = await instantiate(await fetch('app.wasm'), {
+    imports: (host) => ({ webgpu: webgpuImports(host), page: { result: (p, n) => { last = host.bytes(p, n).slice(); } } }) });
   report.timings.instantiate_ms = performance.now() - t;
   const raw = instance.exports;
   const x = {};
   for (const [k, f] of Object.entries(raw)) if (typeof f === 'function') x[k] = WebAssembly.promising(f);
   const timed = async (f, ...args) => { const t0 = performance.now(); const r = await f(...args); return [r, performance.now() - t0]; };
-  // the bytes of the last result, 8 at a time
-  const result = (n) => {
-    const b = new Uint8Array(Number(n));
-    for (let k = 0; 8 * k < b.length; k++) {
-      const w = raw.result_word(BigInt(k));
-      for (let j = 0; j < 8 && 8 * k + j < b.length; j++) b[8 * k + j] = Number((w >> BigInt(8 * j)) & 0xffn);
-    }
-    return b;
+  // the bytes `f(...args)` gives, and its time
+  const given = async (f, ...args) => {
+    last = undefined;
+    const [, ms] = await timed(f, ...args);
+    if (last === undefined) throw new Error(`${f.name} gave no result`);
+    return [last, ms];
   };
 
   [report.free_bytes, report.timings.start_ms] = await timed(x.start, BigInt(expected.heap_size));
   report.free_bytes = Number(report.free_bytes);
   for (const [p, pass] of expected.passes.entries()) {
     for (const c of pass) {
-      const [n, ms] = await timed(x[c.name]);
-      const got = result(n), want = unhex(c.hex);
+      const [got, ms] = await given(x[c.name]);
+      const want = unhex(c.hex);
       const entry = { pass: p + 1, name: c.name, ms, bytes: got.length };
       if (c.compare === 'message') {
         entry.message = new TextDecoder().decode(got);
@@ -69,12 +69,12 @@ async function main() {
       report.cases.push(entry);
     }
   }
-  report.timings.pipeline_bench_ns = int64s(result(await x.pipeline_bench()));
+  report.timings.pipeline_bench_ns = int64s((await given(x.pipeline_bench))[0]);
   report.timings.native_pipeline_bench_ns = expected.native_pipeline_bench;
   report.timings.bench = [];
   for (const [k, n] of expected.bench_sizes.entries()) {
-    const [len, ms] = await timed(x.bench, BigInt(n));
-    const ns = int64s(result(len));
+    const [got, ms] = await given(x.bench, BigInt(n));
+    const ns = int64s(got);
     if (ns[3] !== 1) fail(`bench ${n}: the arrays differ`);
     report.timings.bench.push({ n, call_ms: ms, ns, native_ns: expected.native_bench[k] });
   }

@@ -183,17 +183,14 @@ end
 ## the WebAssembly module's entry points
 
 const DEV = Ref{Device{JSExecutor,JSPipeline}}()
-const RESULT = Ref(UInt8[])
+
+"Hand the bytes `b` to the page (the import `page.result` of page/worker.js)."
+give(b::Vector{UInt8}) = ccall((:result, "page"), Cvoid, (Ptr{UInt8}, Csize_t), b, length(b))
 
 start(heap_size::Int64) = (DEV[] = Device(JSExecutor; heap_size); Int64(sum(length, DEV[].free)))
-run_case(f) = (RESULT[] = f(DEV[]); Int64(length(RESULT[])))
-run_bench(n::Int64) = (RESULT[] = bench(DEV[], n); Int64(length(RESULT[])))
-run_pipeline_bench() = (RESULT[] = pipeline_bench(DEV[]); Int64(length(RESULT[])))
-"Bytes `8k+1:8k+8` of the last result."
-function result_word(k::Int64)
-    r = RESULT[]
-    foldl((w, j) -> w | (UInt64(8k + j <= length(r) ? r[8k+j] : 0x00) << (8 * (j - 1))), 1:8; init = UInt64(0))
-end
+run_case(f) = give(f(DEV[]))
+run_bench(n::Int64) = give(bench(DEV[], n))
+run_pipeline_bench() = give(pipeline_bench(DEV[]))
 "Closing: the device rejects launches afterwards."
 function finish()
     dev = DEV[]
@@ -203,6 +200,6 @@ function finish()
 end
 
 const ENTRIES = [(start, (Int64,), "start"); [(() -> run_case(f), (), string(nameof(f))) for f in CASES];
-                 (run_bench, (Int64,), "bench"); (run_pipeline_bench, (), "pipeline_bench"); (result_word, (Int64,), "result_word"); (finish, (), "finish")]
+                 (run_bench, (Int64,), "bench"); (run_pipeline_bench, (), "pipeline_bench"); (finish, (), "finish")]
 
 end

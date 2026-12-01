@@ -35,7 +35,7 @@ function build()
     exp = expected()
     write(joinpath(OUT, "expected.json"), json(exp))
     entries = [Entry(f, T; name) for (f, T, name) in ENTRIES]
-    t = @elapsed c = WasmCodegen.compile(entries; config = Config(import_libraries = ["webgpu"]))
+    t = @elapsed c = WasmCodegen.compile(entries; config = Config(import_libraries = ["webgpu", "page"]))
     write(joinpath(OUT, "app.wasm"), c.bytes)
     cp(WasmCodegen.JS_HOST, joinpath(OUT, "julia.mjs"); force = true)
     cp(joinpath(pkgdir(WebGPU), "js", "webgpu.mjs"), joinpath(OUT, "webgpu.mjs"); force = true)
