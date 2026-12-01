@@ -4,13 +4,12 @@ using WebGPU
 using WasmCodegen: WasmCodegen, Entry, Config
 
 include("app.jl")
-using .BrowserApp: BrowserApp, CASES, ENTRIES, bench, pipeline_bench
+using .BrowserApp: BrowserApp, CASES, ENTRIES
 
 const HERE = @__DIR__
 const OUT = joinpath(HERE, "build")
 const HEAP_SIZE = 64 * 2^20
 const PASSES = 2
-const BENCH_SIZES = (256, 1024)
 # how the page compares each case
 compare(f) = f === BrowserApp.math ? "f32" : f === BrowserApp.compile_error ? "message" : "exact"
 
@@ -23,10 +22,8 @@ json(nt::NamedTuple) = "{" * join(("$(json(string(k))):$(json(v))" for (k, v) in
 function expected()
     dev = WebGPU.Device(WebGPU.NativeExecutor; heap_size = HEAP_SIZE)
     passes = [[(; name = string(nameof(f)), compare = compare(f), hex = bytes2hex(f(dev))) for f in CASES] for _ in 1:PASSES]
-    native_pipeline_bench = reinterpret(Int64, pipeline_bench(dev))
-    native_bench = [reinterpret(Int64, bench(dev, n)) for n in BENCH_SIZES]
     close(dev)
-    (; heap_size = HEAP_SIZE, passes, bench_sizes = collect(BENCH_SIZES), native_bench, native_pipeline_bench)
+    (; heap_size = HEAP_SIZE, passes)
 end
 
 function build()
@@ -34,14 +31,12 @@ function build()
     exp = expected()
     write(joinpath(OUT, "expected.json"), json(exp))
     entries = [Entry(f, T; name) for (f, T, name) in ENTRIES]
-    t = @elapsed c = WasmCodegen.compile(entries; config = Config(import_libraries = ["webgpu", "page"]))
+    c = WasmCodegen.compile(entries; config = Config(import_libraries = ["webgpu", "page"]))
     write(joinpath(OUT, "app.wasm"), c.bytes)
     cp(WasmCodegen.JS_HOST, joinpath(OUT, "julia.mjs"); force = true)
     cp(joinpath(pkgdir(WebGPU), "js", "webgpu.mjs"), joinpath(OUT, "webgpu.mjs"); force = true)
     foreach(f -> cp(joinpath(HERE, "page", f), joinpath(OUT, f); force = true), readdir(joinpath(HERE, "page")))
-    println("compiled in $(round(t; digits = 1)) s: app.wasm, $(length(c.bytes)) bytes")
-    println("native bench (ns: map!, Array, upload; ok): ", exp.native_bench)
-    println("native pipeline bench (ns: first, second launch of 3 kernels): ", exp.native_pipeline_bench)
+    println("app.wasm: $(length(c.bytes)) bytes")
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

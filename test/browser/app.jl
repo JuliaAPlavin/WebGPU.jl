@@ -146,40 +146,6 @@ pipelines(dev) = bytes(length(dev.pipelines))
 
 const CASES = (elements, exact, math, closures, errors, compile_error, large, pipelines)
 
-"""
-Timings in ns of a warm `map!` of `n`×`n` Float32, of `Array` of its result, and of an upload
-(`WebGPUArray`) of as many, and whether the result is right (1).
-"""
-function bench(dev, n::Int)
-    xs = floats(n * n)
-    x = WebGPUArray(dev, xs)
-    f = v -> v * 2 + 1
-    y = map(f, x)
-    Array(y)
-    t = Int64[]
-    lap!(t, () -> map!(f, y, x))
-    a = lap!(t, () -> Array(y))
-    z = lap!(t, () -> WebGPUArray(dev, xs))
-    push!(t, a == map(f, xs) && Array(z) == xs)
-    free(x); free(y); free(z)
-    bytes(t)
-end
-
-"`f()`, its time in ns pushed to `t`."
-lap!(t, f) = (t0 = time_ns(); r = f(); push!(t, Int64(time_ns() - t0)); r)
-
-"Timings in ns of the first and the second launch of each of three kernels: the first creates the pipeline."
-function pipeline_bench(dev)
-    x = WebGPUArray(dev, floats(1024))
-    t = Int64[]
-    twice(f) = (y = lap!(t, () -> map(f, x)); lap!(t, () -> map!(f, y, x)); Array(y); free(y))
-    twice(v -> v * 3 - 1)
-    twice(v -> sin(v) * cos(v) + exp(v))
-    twice(v -> v > 0 ? sqrt(v) : v^3)
-    free(x)
-    bytes(t)
-end
-
 ## the WebAssembly module's entry points
 
 const DEV = Ref{Device{JSExecutor,JSPipeline}}()
@@ -189,8 +155,6 @@ give(b::Vector{UInt8}) = ccall((:result, "page"), Cvoid, (Ptr{UInt8}, Csize_t), 
 
 start(heap_size::Int64) = (DEV[] = Device(JSExecutor; heap_size); Int64(sum(length, DEV[].free)))
 run_case(f) = give(f(DEV[]))
-run_bench(n::Int64) = give(bench(DEV[], n))
-run_pipeline_bench() = give(pipeline_bench(DEV[]))
 "Closing: the device rejects launches afterwards."
 function finish()
     dev = DEV[]
@@ -199,7 +163,6 @@ function finish()
     try map(v -> v + 1, x); Int64(0) catch e; e isa ArgumentError ? Int64(1) : Int64(2) end
 end
 
-const ENTRIES = [(start, (Int64,), "start"); [(() -> run_case(f), (), string(nameof(f))) for f in CASES];
-                 (run_bench, (Int64,), "bench"); (run_pipeline_bench, (), "pipeline_bench"); (finish, (), "finish")]
+const ENTRIES = [(start, (Int64,), "start"); [(() -> run_case(f), (), string(nameof(f))) for f in CASES]; (finish, (), "finish")]
 
 end

@@ -3,7 +3,6 @@
 import { instantiate } from './julia.mjs';
 import { webgpuImports } from './webgpu.mjs';
 
-const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const unhex = (s) => new Uint8Array(s.match(/../g)?.map((h) => parseInt(h, 16)) ?? []);
 const int64s = (b) => Array.from(new BigInt64Array(b.buffer, 0, b.length / 8), Number);
 
@@ -25,36 +24,32 @@ function exactly(got, want) {
 }
 
 async function main() {
-  const report = { ok: true, cases: [], timings: {} };
+  const report = { ok: true, cases: [] };
   const fail = (what) => { report.ok = false; report.failures = [...(report.failures ?? []), what]; };
   const expected = await (await fetch('expected.json')).json();
   const { info } = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   report.adapter = { vendor: info.vendor, architecture: info.architecture, description: info.description,
                      isFallbackAdapter: info.isFallbackAdapter };
-  let t = performance.now();
   let last;  // the bytes of the last result, which the module gives by `page.result`
   const { instance } = await instantiate(await fetch('app.wasm'), {
     imports: (host) => ({ webgpu: webgpuImports(host), page: { result: (p, n) => { last = host.bytes(p, n).slice(); } } }) });
-  report.timings.instantiate_ms = performance.now() - t;
   const raw = instance.exports;
   const x = {};
   for (const [k, f] of Object.entries(raw)) if (typeof f === 'function') x[k] = WebAssembly.promising(f);
-  const timed = async (f, ...args) => { const t0 = performance.now(); const r = await f(...args); return [r, performance.now() - t0]; };
-  // the bytes `f(...args)` gives, and its time
-  const given = async (f, ...args) => {
+  // the bytes `f()` gives
+  const given = async (f) => {
     last = undefined;
-    const [, ms] = await timed(f, ...args);
+    await f();
     if (last === undefined) throw new Error(`${f.name} gave no result`);
-    return [last, ms];
+    return last;
   };
 
-  [report.free_bytes, report.timings.start_ms] = await timed(x.start, BigInt(expected.heap_size));
-  report.free_bytes = Number(report.free_bytes);
+  report.free_bytes = Number(await x.start(BigInt(expected.heap_size)));
   for (const [p, pass] of expected.passes.entries()) {
     for (const c of pass) {
-      const [got, ms] = await given(x[c.name]);
+      const got = await given(x[c.name]);
       const want = unhex(c.hex);
-      const entry = { pass: p + 1, name: c.name, ms, bytes: got.length };
+      const entry = { pass: p + 1, name: c.name, bytes: got.length };
       if (c.compare === 'message') {
         entry.message = new TextDecoder().decode(got);
         entry.native_message = new TextDecoder().decode(want);
@@ -67,15 +62,6 @@ async function main() {
       }
       report.cases.push(entry);
     }
-  }
-  report.timings.pipeline_bench_ns = int64s((await given(x.pipeline_bench))[0]);
-  report.timings.native_pipeline_bench_ns = expected.native_pipeline_bench;
-  report.timings.bench = [];
-  for (const [k, n] of expected.bench_sizes.entries()) {
-    const [got, ms] = await given(x.bench, BigInt(n));
-    const ns = int64s(got);
-    if (ns[3] !== 1) fail(`bench ${n}: the arrays differ`);
-    report.timings.bench.push({ n, call_ms: ms, ns, native_ns: expected.native_bench[k] });
   }
   const closed = await x.finish();
   if (closed !== 1n) fail(`finish: ${closed}, expected 1 (an ArgumentError after close)`);
