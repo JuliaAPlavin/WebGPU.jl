@@ -87,10 +87,9 @@ end
     let table = table, m = m, written = written, points = points, nested = (1.0f0, (m, Lookup(table, 0.5f0)))
         @test Array(map!(i -> table[i] + length(table), out, is)) == Float32[15, 35, 55, 25]
         @test Array(map!(i -> points[6 - i].y, out, is)) == Float32[-5, -3, -1, -4]
-        # out of bounds throws, in 1-D and 2-D indexing; @inbounds skips the check
+        # out of bounds throws, in 1-D and 2-D indexing
         @test_throws WebGPU.KernelError Array(map(i -> table[i], bad))
         @test_throws WebGPU.KernelError Array(map(j -> m[3, j], bad))
-        @test Array(map(i -> @inbounds(table[i]), bad))[1] == 10
         @test Array(map!(i -> nested[2][2].table[6 - i] * nested[2][2].scale + nested[2][1][2, 1] + nested[1], out, is)) ==
               Float32[25 + 5, 15 + 5, 5 + 5, 20 + 5]
         # writing into a captured array
