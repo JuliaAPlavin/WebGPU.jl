@@ -46,7 +46,7 @@ like [`kernel_info`](@ref).
 """
 function result_eltype end
 
-function __init__()
+function register_compiler_hint()
     Base.Experimental.register_error_hint(MethodError) do io, exc, _, _
         exc.f in (wgsl, wgsl_info, kernel_info, result_eltype) && isempty(methods(exc.f)) &&
             print(io, "\nThe WGSL compiler is the extension WebGPUCompilerExt: load GPUCompiler, LLVM and GPUToolbox to enable it.")

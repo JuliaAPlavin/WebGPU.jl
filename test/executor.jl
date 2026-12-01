@@ -62,7 +62,7 @@ end
         "return 0; }"], "\n")
     dir = mktempdir()
     write(joinpath(dir, "layout.c"), src)
-    run(`$(zig_jll.zig()) cc -I$(joinpath(dirname(WebGPU.libwgpu), "include")) -o $(joinpath(dir, "layout")) $(joinpath(dir, "layout.c"))`)
+    run(`$(zig_jll.zig()) cc -I$(joinpath(WebGPU.wgpu_native_dir(), "include")) -o $(joinpath(dir, "layout")) $(joinpath(dir, "layout.c"))`)
     lines = readlines(`$(joinpath(dir, "layout"))`)
     @test length(lines) == length(structs) + length(constants)
     for ((T, C), line) in zip(jl_structs, lines)

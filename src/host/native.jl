@@ -1,6 +1,33 @@
 # Native executor: performs the WebGPU calls through wgpu-native's C API (webgpu.h + wgpu.h).
 
-const libwgpu = joinpath(pkgdir(@__MODULE__), "lib", "libwgpu_native.so")
+const WGPU_NATIVE_VERSION = "v29.0.1.1"
+const WGPU_NATIVE_ZIP = "wgpu-linux-x86_64-release.zip"
+const WGPU_NATIVE_SHA256 = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+
+# The wgpu-native release whose headers the structs below were transcribed from, `libwgpu_native.so` and `include/`
+# in a scratch space of this package, downloaded by the first NativeExecutor. A stopgap until a wgpu-native JLL exists.
+libwgpu::String = ""   # its path there, set by __init__
+
+init_wgpu_native() = global libwgpu = joinpath(@get_scratch!("wgpu-native-$WGPU_NATIVE_VERSION"), "libwgpu_native.so")
+
+function fetch_wgpu_native()
+    isfile(libwgpu) && return
+    Sys.islinux() && Sys.ARCH === :x86_64 || error("wgpu-native is only fetched for Linux x86_64")
+    mktempdir() do tmp
+        zip = Downloads.download(
+            "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_NATIVE_VERSION/$WGPU_NATIVE_ZIP",
+            joinpath(tmp, WGPU_NATIVE_ZIP))
+        (h = bytes2hex(open(SHA.sha256, zip))) == WGPU_NATIVE_SHA256 ||
+            error("$WGPU_NATIVE_ZIP: sha256 $h, expected $WGPU_NATIVE_SHA256")
+        run(`unzip -qo $zip lib/libwgpu_native.so 'include/*' -d $(joinpath(tmp, "x"))`)
+        mv(joinpath(tmp, "x", "include"), joinpath(dirname(libwgpu), "include"); force = true)
+        mv(joinpath(tmp, "x", "lib", "libwgpu_native.so"), libwgpu)   # last: a complete fetch
+    end
+    nothing
+end
+
+"The directory of wgpu-native's library and headers, fetched if not yet."
+wgpu_native_dir() = (fetch_wgpu_native(); dirname(libwgpu))
 
 # ---- C ABI subset of wgpu-native v29.0.1.1; the tests check the layouts against the headers
 
@@ -277,7 +304,7 @@ mutable struct NativeExecutor
     lost::Union{Nothing,String}   # a lost device stays lost
 
     function NativeExecutor(; heap_size::Integer)
-        isfile(libwgpu) || error("$libwgpu is missing: run $(joinpath(dirname(libwgpu), "fetch.sh")) to download wgpu-native")
+        isfile(libwgpu) || Base.invokelatest(fetch_wgpu_native)   # once; outside what the constructor's inference covers
         check_heap_size(heap_size)
         ex = new(ntuple(_ -> C_NULL, 9)..., heap_size, Handle[], String[], nothing)
         try

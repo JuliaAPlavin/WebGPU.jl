@@ -1,6 +1,8 @@
 module WebGPU
 
 using Adapt: Adapt
+using Scratch: @get_scratch!
+import Downloads, SHA
 
 export WebGPUArray, WebGPUDeviceArray
 
@@ -17,5 +19,10 @@ include("host/js.jl")
 include("host/device.jl")
 include("host/array.jl")
 include("host/launch.jl")
+
+function __init__()
+    register_compiler_hint()
+    init_wgpu_native()
+end
 
 end
