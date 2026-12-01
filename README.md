@@ -88,3 +88,5 @@ Chromium has. The revisions of WasmCodegen.jl this is tested with are those of
   restart Julia.
 - Device memory is released by `WebGPU.free(x)`, or with the whole device by `close(dev)`.
 - Natively, wgpu-native is downloaded on first use; Linux x86_64 only for now.
+- Natively, `rem` of negative `Int8`–`Int32` can be wrong on NVIDIA and OpenGL: a wgpu bug, fixed
+  upstream ([#9674](https://github.com/gfx-rs/wgpu/pull/9674), [#9687](https://github.com/gfx-rs/wgpu/pull/9687)).
