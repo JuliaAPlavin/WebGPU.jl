@@ -77,14 +77,14 @@ end
 """
     dispatch(ex, pipeline, args, groups)
 
-Run `pipeline` over `groups` workgroups with the argument block `args` bound at binding 0,
-written to the argument buffer as a queue operation (see the `NativeExecutor` method).
+Run `pipeline` over `groups` workgroups with the argument block, the bytes of the array `args`,
+bound at binding 0, written to the argument buffer as a queue operation (see the `NativeExecutor` method).
 """
-function dispatch(ex::JSExecutor, pipeline::JSPipeline, args::Vector{UInt8}, groups::NTuple{3,Integer})
+function dispatch(ex::JSExecutor, pipeline::JSPipeline, args::Array, groups::NTuple{3,Integer})
     check_dispatch(ex, pipeline, args)
     x, y, z = map(UInt32, groups)
-    ccall((:dispatch, "webgpu"), Cvoid, (Int32, Int32, Ptr{UInt8}, Csize_t, UInt32, UInt32, UInt32),
-          ex.id, pipeline.id, args, length(args), x, y, z)
+    ccall((:dispatch, "webgpu"), Cvoid, (Int32, Int32, Ptr{Cvoid}, Csize_t, UInt32, UInt32, UInt32),
+          ex.id, pipeline.id, args, sizeof(args), x, y, z)
 end
 
 """

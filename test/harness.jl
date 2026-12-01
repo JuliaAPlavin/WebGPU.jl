@@ -8,15 +8,16 @@
     const EXECUTOR = WebGPU.NativeExecutor(heap_size = 64 * 2^20)
 
     """
-        run_shader(wgsl, argbytes, heapbytes, ngroups::NTuple{2,Int}) -> heapbytes
+        run_shader(wgsl, args, heapbytes, ngroups::NTuple{2,Int}) -> heapbytes
 
     Run the compute shader `wgsl` over a grid of `ngroups` workgroups, with the argument block
-    `argbytes` at binding 0 and the heap `heapbytes` at binding 1; return the heap afterwards.
+    the bytes of the value `args` at binding 0 and the heap `heapbytes` at binding 1; return the
+    heap afterwards.
     """
-    function run_shader(wgsl::String, argbytes::Vector{UInt8}, heapbytes::Vector{UInt8}, ngroups::NTuple{2,Int})
+    function run_shader(wgsl::String, args, heapbytes::Vector{UInt8}, ngroups::NTuple{2,Int})
         pipeline = WebGPU.create_pipeline(EXECUTOR, wgsl)
         WebGPU.heap_write(EXECUTOR, 0, heapbytes)
-        WebGPU.dispatch(EXECUTOR, pipeline, argbytes, (ngroups..., 1))
+        WebGPU.dispatch(EXECUTOR, pipeline, [args], (ngroups..., 1))
         out = similar(heapbytes)
         WebGPU.heap_read!(out, EXECUTOR, 0)
         out
@@ -65,7 +66,7 @@
         dxs = map(x -> device(heap, x), xs)
         out = device(heap, T, dims)
         wgsl = WebGPU.wgsl(Tuple{typeof(f), typeof(out), map(typeof, dxs)...})
-        result = run_shader(wgsl, WebGPU.word_bytes((f, out, dxs...)), heap.bytes, ngroups)
+        result = run_shader(wgsl, (f, out, dxs...), heap.bytes, ngroups)
         (; out = hostarray(result, out), flag = reinterpret(UInt32, result[1:4])[1], heap = result, wgsl)
     end
 

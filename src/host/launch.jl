@@ -20,7 +20,7 @@ function launch(to::KernelAdaptor, f, out::WebGPUArray, xs::Tuple)
     wgsl, key = kernel_info(typeof(args))
     ex = to.device.executor
     pipeline = get!(() -> create_pipeline(ex, wgsl), to.device.pipelines, key)
-    dispatch(ex, pipeline, word_bytes(args), grid(length(out)))
+    dispatch(ex, pipeline, [args], grid(length(out)))
 end
 
 """`map` on the device, into a new array of the element type `f` infers to on the device side."""

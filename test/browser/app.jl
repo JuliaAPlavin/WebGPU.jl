@@ -22,14 +22,10 @@ struct Lookup{A}
 end
 Adapt.@adapt_structure Lookup
 
-"The bytes of the elements of `x`, in the host's layout, padding zero."
-function bytes(x::AbstractArray{T}) where {T}
-    out = zeros(UInt8, sizeof(T) * length(x))
-    for (i, v) in enumerate(x)
-        WebGPU.store_bytes!(out, (i - 1) * sizeof(T), v)
-    end
-    out
-end
+"The bytes of the elements of `x`, to compare (`reinterpret` refuses element types with padding)."
+bytes(x::AbstractArray) = collect(reinterpret(UInt8, vec(x)))
+# fields apart, without the padding, which is unspecified
+bytes(x::AbstractArray{Particle}) = together(bytes(map(p -> p.position, x)), bytes(map(p -> p.mass, x)), bytes(map(p -> p.id, x)))
 bytes(x::Integer) = bytes([Int64(x)])
 together(parts::Vector{UInt8}...) = reduce(vcat, parts)
 

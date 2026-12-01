@@ -449,14 +449,14 @@ end
 """
     dispatch(ex, pipeline, args, groups)
 
-Run `pipeline` over `groups` workgroups with the argument block `args` bound at binding 0.
-`args` is written to the single argument buffer as a queue operation, so each submitted dispatch
+Run `pipeline` over `groups` workgroups with the argument block, the bytes of the array `args`,
+bound at binding 0. It is written to the single argument buffer as a queue operation, so each submitted dispatch
 sees its own bytes however many dispatches precede the next read.
 """
-function dispatch(ex::NativeExecutor, pipeline::NativePipeline, args::Vector{UInt8}, groups::NTuple{3,Integer})
+function dispatch(ex::NativeExecutor, pipeline::NativePipeline, args::Array, groups::NTuple{3,Integer})
     check_dispatch(ex, pipeline, args)
     x, y, z = map(UInt32, groups)
-    @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.args::Handle, 0::UInt64, args::Ptr{UInt8}, length(args)::Csize_t)::Cvoid
+    @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.args::Handle, 0::UInt64, args::Ptr{Cvoid}, sizeof(args)::Csize_t)::Cvoid
     submit(ex) do encoder
         pass = @ccall libwgpu.wgpuCommandEncoderBeginComputePass(encoder::Handle, C_NULL::Ptr{Cvoid})::Handle
         @ccall libwgpu.wgpuComputePassEncoderSetPipeline(pass::Handle, pipeline.handle::Handle)::Cvoid

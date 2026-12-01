@@ -22,10 +22,13 @@ check_heap_limit(heap_size::Integer, max_heap::Integer) = heap_size <= max_heap 
 
 check_open(ex) = isopen(ex) || throw(ArgumentError("the executor is closed"))
 
+check_isbits(::Array{T}) where {T} =
+    isbitstype(T) || throw(ArgumentError("only arrays of isbits elements move to the device and back, got $T"))
+
 # an array the heap can take the bytes of, at `offset`
-function check_transfer(ex, offset::Integer, x::Array{T}) where {T}
+function check_transfer(ex, offset::Integer, x::Array)
     check_open(ex)
-    isbitstype(T) || throw(ArgumentError("only arrays of isbits elements move to and from the heap, got $T"))
+    check_isbits(x)
     check_range(ex, offset, sizeof(x))
 end
 
@@ -36,9 +39,10 @@ function check_range(ex, offset::Integer, len::Integer)
         throw(ArgumentError("heap range $offset:+$len is outside the heap of $(ex.heap_size) bytes"))
 end
 
-function check_dispatch(ex, pipeline, args::Vector{UInt8})
+function check_dispatch(ex, pipeline, args::Array)
     check_open(ex)
     pipeline.owner === ex || throw(ArgumentError("the pipeline was created by another executor"))
-    length(args) % 4 == 0 && length(args) <= ARGS_CAPACITY ||
-        throw(ArgumentError("argument block length $(length(args)) must be a multiple of 4 and at most $ARGS_CAPACITY"))
+    check_isbits(args)
+    sizeof(args) % 4 == 0 && sizeof(args) <= ARGS_CAPACITY ||
+        throw(ArgumentError("argument block length $(sizeof(args)) must be a multiple of 4 and at most $ARGS_CAPACITY"))
 end
