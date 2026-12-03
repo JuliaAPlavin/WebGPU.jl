@@ -70,9 +70,7 @@ document.body.textContent = await run(1000n);
 
 `Config(import_libraries = ["webgpu"])` makes the `JSExecutor`'s calls imports of the module,
 which `js/webgpu.mjs` provides. Every export that uses a device waits for the GPU, so it is
-called through `WebAssembly.promising` (JSPI): the browser needs WebGPU and JSPI, as recent
-Chromium has. The revisions of WasmCodegen.jl this is tested with are those of
-`test/browser/Project.toml`.
+called through `WebAssembly.promising` (JSPI): the browser needs WebGPU and JSPI support.
 
 ## What runs on the device
 
@@ -85,6 +83,5 @@ Chromium has. The revisions of WasmCodegen.jl this is tested with are those of
 - An exception thrown in a kernel surfaces at the next read (`Array(x)`, `adapt(Array, x)`) as a
   `WebGPU.KernelError`; the device stays usable.
 - Device memory is released by `WebGPU.free(x)`, or with the whole device by `close(dev)`.
-- Natively, wgpu-native is downloaded on first use; Linux x86_64 only for now.
 - Natively, `rem` of negative `Int8`–`Int32` can be wrong on NVIDIA and OpenGL: a wgpu bug, fixed
   upstream ([#9674](https://github.com/gfx-rs/wgpu/pull/9674), [#9687](https://github.com/gfx-rs/wgpu/pull/9687)).
