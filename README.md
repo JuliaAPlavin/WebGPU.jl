@@ -10,6 +10,8 @@ mapped is compiled to a WGSL compute shader (Julia â†’ LLVM IR by GPUCompiler â†
 The same code runs on both: data moves with [Adapt.jl](https://github.com/JuliaGPU/Adapt.jl), as
 on the other GPU back-ends, and only the creation of the device differs.
 
+See [SynchrayDemo.jl](https://github.com/aplavin/SynchrayDemo.jl) for an real example that uses WebGPU.jl.
+
 ## Example
 
 ```julia
