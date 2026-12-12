@@ -2,7 +2,7 @@
     xs = Float32[1, 2, 7, 3]
     @test_throws WebGPU.KernelError gpu(x -> (@assert x < 5; x), Float32, xs)
     @test_throws WebGPU.KernelError gpu(x -> (@assert x < 5 "x is too big"; x), Float32, xs)
-    @test_throws WebGPU.KernelError gpu(x -> sind(x * Inf32), Float32, xs)          # DomainError
+    @test_throws WebGPU.KernelError gpu(sind, Float32, Float32[1, -Inf])          # DomainError
     # no exception
     @test gpu(x -> (@assert x < 50; x), Float32, xs) == xs
     @test gpu(x -> sqrt(x), Float32, xs) isa Vector{Float32}

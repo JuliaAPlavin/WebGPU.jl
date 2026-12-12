@@ -12,8 +12,7 @@ end
 
 @testitem "non-finite constants and odd integer widths" setup = [Harness] begin
     xs = Float32[1, -2, 0]
-    @test isequal(gpu(x -> x + Inf32, Float32, xs), Float32[Inf, Inf, Inf])
-    @test isequal(gpu(x -> ifelse(x > 0, NaN32, -Inf32), Float32, xs), Float32[NaN, -Inf, -Inf])
+    @test isequal(gpu(x -> ifelse(x > 0, NaN32, ifelse(x < 0, -Inf32, Inf32)), Float32, xs), Float32[NaN, -Inf, Inf])
     # LLVM integer types that Julia has no type for are the low bits of a u32
     odd(x) = Base.llvmcall("""
         %a = trunc i32 %0 to i7

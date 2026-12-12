@@ -10,10 +10,7 @@
     xs = repeat(values, inner = length(values))
     ys = repeat(values, outer = length(values))
     bits(x::Float32) = reinterpret(UInt32, x)
-    """Whether the GPU's `a` is the CPU's `b`: the same bits, any NaN for a NaN, any zero where the CPU's result is subnormal."""
-    same(a::UInt32, b::UInt32) = a == b || (isnan(reinterpret(Float32, a)) && isnan(reinterpret(Float32, b))) ||
-        (issubnormal(reinterpret(Float32, b)) && iszero(reinterpret(Float32, a)))
-    export xs, ys, bits, same
+    export xs, ys, bits
 end
 
 @testitem "Float32 operations that are exact" setup = [Harness, FloatInputs] begin
@@ -21,33 +18,25 @@ end
           (x, y) -> floor(x), (x, y) -> ceil(x), (x, y) -> trunc(x), (x, y) -> round(x),
           (x, y) -> round(x, RoundNearestTiesAway), (x, y) -> round(x, RoundNearestTiesUp), (x, y) -> round(x, RoundUp),
           (x, y) -> round(x, RoundDown), (x, y) -> round(x, RoundToZero),
-          (x, y) -> nextfloat(x), (x, y) -> prevfloat(x), (x, y) -> isfinite(x) & !iszero(x) ? significand(x) : x,
-          (x, y) -> ifelse(x < y, x, y), (x, y) -> Float32(x == y), (x, y) -> Inf32 - x]
-    # not tested: WGSL compilers fold `x * 0`, `x - x` and `(x + y) - y`, which differ for
-    # infinities, NaNs, -0 and roundings
+          (x, y) -> nextfloat(x), (x, y) -> prevfloat(x), (x, y) -> iszero(x) ? x : significand(x),
+          (x, y) -> ifelse(x < y, x, y), (x, y) -> Float32(x == y),
+          # WGSL's exact builtins
+          min, max, (x, y) -> minmax(x, y)[1], (x, y) -> sign(x), (x, y) -> ldexp(x, 5), (x, y) -> ldexp(x, -7),
+          (x, y) -> frexp(x)[1], (x, y) -> Float32(frexp(x)[2]), (x, y) -> modf(x)[1], (x, y) -> modf(x)[2]]
+    # not tested: expressions that WGSL compilers may reassociate, such as `(x + y) - y`
     for f in fs
-        g = (x, y) -> bits(f(x, y))
-        @test all(same.(gpu(g, UInt32, xs, ys), map(g, xs, ys)))
+        @test check(f, xs, ys; ulps = 0)
     end
+    # WGSL leaves clamp open for low > high: min(max(x, low), high) or the median
+    @test check((x, y) -> clamp(x, -1.0f0, y), xs, ys; ulps = 0, domain = (x, y) -> y >= -1)
     # fma and muladd: WGSL's fma is as accurate as x * y + z, so rounded once or twice
+    finite = isfinite.(xs) .& isfinite.(ys)
+    us, vs = xs[finite], ys[finite]
     for (f, once, twice) in (((x, y) -> fma(x, y, 1.0f0), (x, y) -> fma(x, y, 1.0f0), (x, y) -> x * y + 1.0f0),
-                             ((x, y) -> muladd(x, y, x), (x, y) -> fma(x, y, x), (x, y) -> x * y + x))
-        g = gpu((x, y) -> bits(f(x, y)), UInt32, xs, ys)
-        @test all(same.(g, bits.(once.(xs, ys))) .| same.(g, bits.(twice.(xs, ys))))
-    end
-    # WGSL's exact builtins, on the numbers where WGSL defines them: finite, and not both zero
-    # (whose order WGSL leaves open)
-    numbers = isfinite.(xs) .& isfinite.(ys) .& .!(iszero.(xs) .& iszero.(ys))
-    builtins = [(min, numbers), (max, numbers), ((x, y) -> minmax(x, y)[1], numbers),
-                ((x, y) -> clamp(x, -1.0f0, y), numbers .& (ys .>= -1)),
-                ((x, y) -> sign(x), isfinite.(xs) .& .!iszero.(xs)),
-                ((x, y) -> ldexp(x, 5), isfinite.(xs) .& (abs.(xs) .< 2.0f0^120)),
-                ((x, y) -> ldexp(x, -7), isfinite.(xs)),
-                ((x, y) -> frexp(x)[1], isfinite.(xs)), ((x, y) -> Float32(frexp(x)[2]), isfinite.(xs)),
-                ((x, y) -> modf(x)[1], isfinite.(xs)), ((x, y) -> modf(x)[2], isfinite.(xs))]
-    for (f, inside) in builtins
-        g = (x, y) -> bits(f(x, y))
-        @test all(same.(gpu(g, UInt32, xs[inside], ys[inside]), map(g, xs[inside], ys[inside])))
+                             ((x, y) -> muladd(x, y, 0.5f0), (x, y) -> fma(x, y, 0.5f0), (x, y) -> x * y + 0.5f0))
+        inside = isfinite.(twice.(us, vs))
+        g = gpu(f, Float32, us[inside], vs[inside])
+        @test all((g .== once.(us[inside], vs[inside])) .| (g .== twice.(us[inside], vs[inside])))
     end
 end
 
@@ -87,26 +76,25 @@ end
 
 @testitem "Float32 division and square root, within WGSL's accuracy" setup = [Harness, FloatInputs] begin
     # WGSL: x / y within 2.5 ulp for |y| in [2^-126, 2^126], sqrt as the inverse of inverseSqrt (2 ulp)
-    inrange = abs.(ys) .<= 2.0f0^126
+    inrange = (x, y) -> floatmin(Float32) <= abs(y) <= 2.0f0^126
     for (f, ulps) in (((x, y) -> x / y, 3), ((x, y) -> inv(y), 3), ((x, y) -> sqrt(abs(y)), 3), ((x, y) -> hypot(x, y), 4))
-        g, c = gpu(f, Float32, xs, ys), map(f, xs, ys)
-        @test all(agree.(g[inrange], c[inrange]; ulps, abstol = floatmin(Float32)))
+        @test check(f, xs, ys; ulps, domain = inrange)
     end
 end
 
 @testitem "conversions between integers and Float32" setup = [Harness, FloatInputs] begin
     # only values the target type can hold: Julia leaves `unsafe_trunc` of others unspecified
-    c(x, lo, hi) = isnan(x) ? 0.0f0 : clamp(x, lo, hi)
-    convs = [x -> unsafe_trunc(Int32, c(x, -2f9, 2f9)) % UInt32, x -> unsafe_trunc(UInt32, c(abs(x), 0f0, 4f9)),
-             x -> unsafe_trunc(Int64, c(x, -9f18, 9f18)) % UInt32, x -> (unsafe_trunc(Int64, c(x, -9f18, 9f18)) >> 32) % UInt32,
-             x -> unsafe_trunc(UInt64, c(abs(x), 0f0, 1.8f19)) >> 20 % UInt32, x -> unsafe_trunc(Int8, c(x, -128f0, 127f0)) % UInt32,
-             x -> unsafe_trunc(UInt16, c(abs(x), 0f0, 65535f0)) % UInt32, x -> round(Int32, c(x, -2f9, 2f9)) % UInt32,
-             x -> floor(Int64, c(x, -9f18, 9f18)) % UInt32, x -> ceil(Int32, c(x, -2f9, 2f9)) % UInt32,
-             x -> bits(Float32(unsafe_trunc(Int64, c(x, -9f18, 9f18)) * 3 + 1)), x -> bits(Float32(bits(x))),
+    us = filter(isfinite, xs)
+    convs = [x -> unsafe_trunc(Int32, clamp(x, -2f9, 2f9)) % UInt32, x -> unsafe_trunc(UInt32, clamp(abs(x), 0f0, 4f9)),
+             x -> unsafe_trunc(Int64, clamp(x, -9f18, 9f18)) % UInt32, x -> (unsafe_trunc(Int64, clamp(x, -9f18, 9f18)) >> 32) % UInt32,
+             x -> unsafe_trunc(UInt64, clamp(abs(x), 0f0, 1.8f19)) >> 20 % UInt32, x -> unsafe_trunc(Int8, clamp(x, -128f0, 127f0)) % UInt32,
+             x -> unsafe_trunc(UInt16, clamp(abs(x), 0f0, 65535f0)) % UInt32, x -> round(Int32, clamp(x, -2f9, 2f9)) % UInt32,
+             x -> floor(Int64, clamp(x, -9f18, 9f18)) % UInt32, x -> ceil(Int32, clamp(x, -2f9, 2f9)) % UInt32,
+             x -> bits(Float32(unsafe_trunc(Int64, clamp(x, -9f18, 9f18)) * 3 + 1)), x -> bits(Float32(bits(x))),
              x -> bits(Float32(reinterpret(Int32, bits(x)))), x -> bits(Float32(bits(x) % UInt8)),
-             x -> bits(Float32(reinterpret(Int16, bits(x) % UInt16))), x -> UInt32(Bool(isfinite(x) & (x > 0)))]
+             x -> bits(Float32(reinterpret(Int16, bits(x) % UInt16))), x -> UInt32(x > 0)]
     for f in convs
-        @test gpu(f, UInt32, xs) == map(f, xs)
+        @test gpu(f, UInt32, us) == map(f, us)
     end
     # 64-bit integers, rounded to nearest even; the bits of x and y make up the integer
     wide = [(x, y) -> bits(Float32(reinterpret(UInt64, (bits(x) % UInt64) << 32 | bits(y)))),

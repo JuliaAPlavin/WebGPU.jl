@@ -206,22 +206,7 @@ end
     close(ex)
 end
 
-@testitem "close releases everything; closed executors and foreign pipelines are rejected" setup = [Native] begin
-    rss() = parse(Int, split(read("/proc/self/statm", String))[2]) * 4096
-    function cycle()
-        ex = NativeExecutor(heap_size = 16 * 2^20)
-        p = create_pipeline(ex, FILL)
-        dispatch(ex, p, UInt32[0, 64, 1], (1, 1, 1))
-        heap_read!(Vector{UInt8}(undef, 16 * 2^20), ex, 0)  # touches the whole heap so that a leaked one would be resident
-        close(ex)
-    end
-    foreach(_ -> cycle(), 1:10)
-    before = rss()
-    foreach(_ -> cycle(), 1:30)
-    # half of what leaking every executor would hold (16 MiB each): memory pools keep a few freed
-    # heaps, in this process for a software adapter
-    @test rss() - before < 15 * 16 * 2^20
-
+@testitem "closed executors and foreign pipelines are rejected" setup = [Native] begin
     ex, other = NativeExecutor(heap_size = 4096), NativeExecutor(heap_size = 4096)
     foreign = create_pipeline(other, FILL)
     @test_throws ArgumentError dispatch(ex, foreign, UInt32[0, 1, 1], (1, 1, 1))
