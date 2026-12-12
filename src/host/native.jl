@@ -1,34 +1,5 @@
 # Native executor: performs the WebGPU calls through wgpu-native's C API (webgpu.h + wgpu.h).
 
-const WGPU_NATIVE_VERSION = "v29.0.1.1"
-const WGPU_NATIVE_ZIP = "wgpu-linux-x86_64-release.zip"
-const WGPU_NATIVE_SHA256 = "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
-
-# The wgpu-native release whose headers the structs below were transcribed from, `libwgpu_native.so` and `include/`
-# in a scratch space of this package, downloaded by the first NativeExecutor. A stopgap until a wgpu-native JLL exists.
-libwgpu::String = ""   # its path there, set by __init__
-
-init_wgpu_native() = global libwgpu = joinpath(@get_scratch!("wgpu-native-$WGPU_NATIVE_VERSION"), "libwgpu_native.so")
-
-function fetch_wgpu_native()
-    isfile(libwgpu) && return
-    Sys.islinux() && Sys.ARCH === :x86_64 || error("wgpu-native is only fetched for Linux x86_64")
-    mktempdir() do tmp
-        zip = Downloads.download(
-            "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_NATIVE_VERSION/$WGPU_NATIVE_ZIP",
-            joinpath(tmp, WGPU_NATIVE_ZIP))
-        (h = bytes2hex(open(SHA.sha256, zip))) == WGPU_NATIVE_SHA256 ||
-            error("$WGPU_NATIVE_ZIP: sha256 $h, expected $WGPU_NATIVE_SHA256")
-        run(`unzip -qo $zip lib/libwgpu_native.so 'include/*' -d $(joinpath(tmp, "x"))`)
-        mv(joinpath(tmp, "x", "include"), joinpath(dirname(libwgpu), "include"); force = true)
-        mv(joinpath(tmp, "x", "lib", "libwgpu_native.so"), libwgpu)   # last: a complete fetch
-    end
-    nothing
-end
-
-"The directory of wgpu-native's library and headers, fetched if not yet."
-wgpu_native_dir() = (fetch_wgpu_native(); dirname(libwgpu))
-
 # ---- C ABI subset of wgpu-native v29.0.1.1; the tests check the layouts against the headers
 
 const Handle = Ptr{Cvoid}
@@ -231,7 +202,7 @@ const SHADER_STAGE_COMPUTE = 0x0004
 # wgpu-native aborts the process on a NULL handle, so releases are guarded
 macro release(kind, h)
     f = QuoteNode(Symbol(:wgpu, kind, :Release))
-    :(let h = $(esc(h)); h == C_NULL || ccall(($f, libwgpu), Cvoid, (Handle,), h) end)
+    :(let h = $(esc(h)); h == C_NULL || ccall(($f, libwgpu_native), Cvoid, (Handle,), h) end)
 end
 
 # ---- async replies: callbacks write into a Reply passed as userdata1
@@ -259,7 +230,7 @@ reply_info(f, reply::Reply) = CallbackInfo(; callback = f, userdata1 = pointer_f
 
 # Callbacks run only inside ProcessEvents (CallbackMode AllowProcessEvents), i.e. on this thread.
 function await(instance::Handle, reply::Reply, what)
-    @ccall libwgpu.wgpuInstanceProcessEvents(instance::Handle)::Cvoid
+    @ccall libwgpu_native.wgpuInstanceProcessEvents(instance::Handle)::Cvoid
     reply.status == STATUS_SUCCESS ||
         throw(WebGPUError("$what failed (status $(Int(reply.status))): $(reply.message)"))
     reply
@@ -289,7 +260,6 @@ mutable struct NativeExecutor
     lost::Union{Nothing,String}   # a lost device stays lost
 
     function NativeExecutor(; heap_size::Integer)
-        isfile(libwgpu) || Base.invokelatest(fetch_wgpu_native)   # once; outside what the constructor's inference covers
         check_heap_size(heap_size)
         ex = new(ntuple(_ -> C_NULL, 9)..., heap_size, Handle[], String[], nothing)
         try
@@ -319,13 +289,13 @@ function on_device_lost(::Ptr{Handle}, reason::UInt32, message::StringView, ex::
 end
 
 function init!(ex::NativeExecutor)
-    ex.instance = @ccall libwgpu.wgpuCreateInstance(C_NULL::Ptr{Cvoid})::Handle
+    ex.instance = @ccall libwgpu_native.wgpuCreateInstance(C_NULL::Ptr{Cvoid})::Handle
     ex.instance == C_NULL && throw(WebGPUError("wgpuCreateInstance failed"))
 
     request_cb = @cfunction(on_request, Cvoid, (UInt32, Handle, StringView, Ptr{Cvoid}, Ptr{Cvoid}))
     reply = Reply()
     GC.@preserve reply begin
-        @ccall libwgpu.wgpuInstanceRequestAdapter(ex.instance::Handle, Ref(RequestAdapterOptions())::Ref{RequestAdapterOptions},
+        @ccall libwgpu_native.wgpuInstanceRequestAdapter(ex.instance::Handle, Ref(RequestAdapterOptions())::Ref{RequestAdapterOptions},
                                                   reply_info(request_cb, reply)::CallbackInfo)::Future
         ex.adapter = await(ex.instance, reply, "requesting an adapter").handle
     end
@@ -339,14 +309,14 @@ function init!(ex::NativeExecutor)
             userdata1 = pointer_from_objref(ex)))
     reply = Reply()
     GC.@preserve reply begin
-        @ccall libwgpu.wgpuAdapterRequestDevice(ex.adapter::Handle, Ref(desc)::Ref{DeviceDescriptor},
+        @ccall libwgpu_native.wgpuAdapterRequestDevice(ex.adapter::Handle, Ref(desc)::Ref{DeviceDescriptor},
                                                 reply_info(request_cb, reply)::CallbackInfo)::Future
         ex.device = await(ex.instance, reply, "requesting a device").handle
     end
-    ex.queue = @ccall libwgpu.wgpuDeviceGetQueue(ex.device::Handle)::Handle
+    ex.queue = @ccall libwgpu_native.wgpuDeviceGetQueue(ex.device::Handle)::Handle
 
     limits = Ref(Limits())
-    @ccall(libwgpu.wgpuDeviceGetLimits(ex.device::Handle, limits::Ref{Limits})::UInt32) == STATUS_SUCCESS ||
+    @ccall(libwgpu_native.wgpuDeviceGetLimits(ex.device::Handle, limits::Ref{Limits})::UInt32) == STATUS_SUCCESS ||
         throw(WebGPUError("wgpuDeviceGetLimits failed"))
     check_heap_limit(ex.heap_size, min(limits[].maxStorageBufferBindingSize, limits[].maxBufferSize))
 
@@ -355,20 +325,20 @@ function init!(ex::NativeExecutor)
 
     entries = [BindGroupLayoutEntry(; binding = 0, buffer = BufferBindingLayout(; type = BUFFER_BINDING_READ_ONLY_STORAGE)),
                BindGroupLayoutEntry(; binding = 1, buffer = BufferBindingLayout(; type = BUFFER_BINDING_STORAGE))]
-    ex.bind_group_layout = GC.@preserve entries @ccall libwgpu.wgpuDeviceCreateBindGroupLayout(ex.device::Handle,
+    ex.bind_group_layout = GC.@preserve entries @ccall libwgpu_native.wgpuDeviceCreateBindGroupLayout(ex.device::Handle,
         Ref(BindGroupLayoutDescriptor(; entryCount = length(entries), entries = pointer(entries)))::Ref{BindGroupLayoutDescriptor})::Handle
     layouts = [ex.bind_group_layout]
-    ex.pipeline_layout = GC.@preserve layouts @ccall libwgpu.wgpuDeviceCreatePipelineLayout(ex.device::Handle,
+    ex.pipeline_layout = GC.@preserve layouts @ccall libwgpu_native.wgpuDeviceCreatePipelineLayout(ex.device::Handle,
         Ref(PipelineLayoutDescriptor(; bindGroupLayoutCount = 1, bindGroupLayouts = pointer(layouts)))::Ref{PipelineLayoutDescriptor})::Handle
     bindings = [BindGroupEntry(; binding = 0, buffer = ex.args, size = ARGS_CAPACITY),
                 BindGroupEntry(; binding = 1, buffer = ex.heap, size = ex.heap_size)]
-    ex.bind_group = GC.@preserve bindings @ccall libwgpu.wgpuDeviceCreateBindGroup(ex.device::Handle,
+    ex.bind_group = GC.@preserve bindings @ccall libwgpu_native.wgpuDeviceCreateBindGroup(ex.device::Handle,
         Ref(BindGroupDescriptor(; layout = ex.bind_group_layout, entryCount = length(bindings), entries = pointer(bindings)))::Ref{BindGroupDescriptor})::Handle
     check(ex)
 end
 
 create_buffer(ex::NativeExecutor, usage, size) =
-    @ccall libwgpu.wgpuDeviceCreateBuffer(ex.device::Handle, Ref(BufferDescriptor(; usage, size))::Ref{BufferDescriptor})::Handle
+    @ccall libwgpu_native.wgpuDeviceCreateBuffer(ex.device::Handle, Ref(BufferDescriptor(; usage, size))::Ref{BufferDescriptor})::Handle
 
 # wgpu-native reports errors synchronously from the failing call, so checking after each step pinpoints them.
 function check(ex::NativeExecutor)
@@ -389,7 +359,7 @@ function Base.close(ex::NativeExecutor)
     @release PipelineLayout ex.pipeline_layout
     @release BindGroupLayout ex.bind_group_layout
     for b in (ex.args, ex.heap)
-        b == C_NULL || @ccall libwgpu.wgpuBufferDestroy(b::Handle)::Cvoid
+        b == C_NULL || @ccall libwgpu_native.wgpuBufferDestroy(b::Handle)::Cvoid
         @release Buffer b
     end
     @release Queue ex.queue
@@ -405,12 +375,12 @@ end
 function create_pipeline(ex::NativeExecutor, wgsl::String)
     check_open(ex)
     src = Ref(ShaderSourceWGSL(ChainedStruct(C_NULL, STYPE_SHADER_SOURCE_WGSL), StringView(wgsl)))
-    shader = GC.@preserve wgsl src @ccall libwgpu.wgpuDeviceCreateShaderModule(ex.device::Handle,
+    shader = GC.@preserve wgsl src @ccall libwgpu_native.wgpuDeviceCreateShaderModule(ex.device::Handle,
         Ref(ShaderModuleDescriptor(; nextInChain = Base.unsafe_convert(Ptr{ShaderSourceWGSL}, src)))::Ref{ShaderModuleDescriptor})::Handle
     entry = "main"
     pipeline = try
         check(ex)
-        GC.@preserve entry @ccall libwgpu.wgpuDeviceCreateComputePipeline(ex.device::Handle,
+        GC.@preserve entry @ccall libwgpu_native.wgpuDeviceCreateComputePipeline(ex.device::Handle,
             Ref(ComputePipelineDescriptor(; layout = ex.pipeline_layout,
                                           compute = ComputeState(; shader, entryPoint = StringView(entry))))::Ref{ComputePipelineDescriptor})::Handle
     finally
@@ -429,23 +399,23 @@ end
 """Write the bytes of `x` into the heap at byte `offset`, ordered before all later dispatches and reads."""
 function heap_write(ex::NativeExecutor, offset::Integer, x::Array)
     check_transfer(ex, offset, x)
-    @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.heap::Handle, offset::UInt64, x::Ptr{Cvoid}, sizeof(x)::Csize_t)::Cvoid
+    @ccall libwgpu_native.wgpuQueueWriteBuffer(ex.queue::Handle, ex.heap::Handle, offset::UInt64, x::Ptr{Cvoid}, sizeof(x)::Csize_t)::Cvoid
     check(ex)
 end
 
 # Record with `encode(encoder)`, finish and submit; an invalid command buffer is never submitted,
 # since wgpu-native aborts the process on a failed submit.
 function submit(encode, ex::NativeExecutor)
-    encoder = @ccall libwgpu.wgpuDeviceCreateCommandEncoder(ex.device::Handle, C_NULL::Ptr{Cvoid})::Handle
+    encoder = @ccall libwgpu_native.wgpuDeviceCreateCommandEncoder(ex.device::Handle, C_NULL::Ptr{Cvoid})::Handle
     commands = try
         encode(encoder)
-        @ccall libwgpu.wgpuCommandEncoderFinish(encoder::Handle, C_NULL::Ptr{Cvoid})::Handle
+        @ccall libwgpu_native.wgpuCommandEncoderFinish(encoder::Handle, C_NULL::Ptr{Cvoid})::Handle
     finally
         @release CommandEncoder encoder
     end
     try
         check(ex)
-        @ccall libwgpu.wgpuQueueSubmit(ex.queue::Handle, 1::Csize_t, Ref(commands)::Ref{Handle})::Cvoid
+        @ccall libwgpu_native.wgpuQueueSubmit(ex.queue::Handle, 1::Csize_t, Ref(commands)::Ref{Handle})::Cvoid
     finally
         @release CommandBuffer commands
     end
@@ -462,13 +432,13 @@ sees its own bytes however many dispatches precede the next read.
 function dispatch(ex::NativeExecutor, pipeline::NativePipeline, args::Array, groups::NTuple{3,Integer})
     check_dispatch(ex, pipeline, args)
     x, y, z = map(UInt32, groups)
-    @ccall libwgpu.wgpuQueueWriteBuffer(ex.queue::Handle, ex.args::Handle, 0::UInt64, args::Ptr{Cvoid}, sizeof(args)::Csize_t)::Cvoid
+    @ccall libwgpu_native.wgpuQueueWriteBuffer(ex.queue::Handle, ex.args::Handle, 0::UInt64, args::Ptr{Cvoid}, sizeof(args)::Csize_t)::Cvoid
     submit(ex) do encoder
-        pass = @ccall libwgpu.wgpuCommandEncoderBeginComputePass(encoder::Handle, C_NULL::Ptr{Cvoid})::Handle
-        @ccall libwgpu.wgpuComputePassEncoderSetPipeline(pass::Handle, pipeline.handle::Handle)::Cvoid
-        @ccall libwgpu.wgpuComputePassEncoderSetBindGroup(pass::Handle, 0::UInt32, ex.bind_group::Handle, 0::Csize_t, C_NULL::Ptr{UInt32})::Cvoid
-        @ccall libwgpu.wgpuComputePassEncoderDispatchWorkgroups(pass::Handle, x::UInt32, y::UInt32, z::UInt32)::Cvoid
-        @ccall libwgpu.wgpuComputePassEncoderEnd(pass::Handle)::Cvoid
+        pass = @ccall libwgpu_native.wgpuCommandEncoderBeginComputePass(encoder::Handle, C_NULL::Ptr{Cvoid})::Handle
+        @ccall libwgpu_native.wgpuComputePassEncoderSetPipeline(pass::Handle, pipeline.handle::Handle)::Cvoid
+        @ccall libwgpu_native.wgpuComputePassEncoderSetBindGroup(pass::Handle, 0::UInt32, ex.bind_group::Handle, 0::Csize_t, C_NULL::Ptr{UInt32})::Cvoid
+        @ccall libwgpu_native.wgpuComputePassEncoderDispatchWorkgroups(pass::Handle, x::UInt32, y::UInt32, z::UInt32)::Cvoid
+        @ccall libwgpu_native.wgpuComputePassEncoderEnd(pass::Handle)::Cvoid
         @release ComputePassEncoder pass
     end
 end
@@ -485,29 +455,29 @@ function heap_read!(out::Array, ex::NativeExecutor, offset::Integer)
     staging = create_buffer(ex, BUFFER_USAGE_MAP_READ | BUFFER_USAGE_COPY_DST, 4 + len)
     try
         submit(ex) do encoder
-            @ccall libwgpu.wgpuCommandEncoderCopyBufferToBuffer(encoder::Handle, ex.heap::Handle, 0::UInt64,
+            @ccall libwgpu_native.wgpuCommandEncoderCopyBufferToBuffer(encoder::Handle, ex.heap::Handle, 0::UInt64,
                                                                 staging::Handle, 0::UInt64, 4::UInt64)::Cvoid
-            @ccall libwgpu.wgpuCommandEncoderCopyBufferToBuffer(encoder::Handle, ex.heap::Handle, offset::UInt64,
+            @ccall libwgpu_native.wgpuCommandEncoderCopyBufferToBuffer(encoder::Handle, ex.heap::Handle, offset::UInt64,
                                                                 staging::Handle, 4::UInt64, len::UInt64)::Cvoid
         end
         reply = Reply()
         GC.@preserve reply begin
-            @ccall libwgpu.wgpuBufferMapAsync(staging::Handle, MAP_MODE_READ::UInt64, 0::Csize_t, (4 + len)::Csize_t,
+            @ccall libwgpu_native.wgpuBufferMapAsync(staging::Handle, MAP_MODE_READ::UInt64, 0::Csize_t, (4 + len)::Csize_t,
                 reply_info(@cfunction(on_map, Cvoid, (UInt32, StringView, Ptr{Cvoid}, Ptr{Cvoid})), reply)::CallbackInfo)::Future
             check(ex)
             # wgpu.h says WGPUBool, the implementation takes and returns a 1-byte Rust bool
-            @ccall(libwgpu.wgpuDevicePoll(ex.device::Handle, true::Bool, C_NULL::Ptr{UInt64})::Bool) ||
+            @ccall(libwgpu_native.wgpuDevicePoll(ex.device::Handle, true::Bool, C_NULL::Ptr{UInt64})::Bool) ||
                 throw(WebGPUError("the queue is not empty after a waiting poll"))
             await(ex.instance, reply, "mapping the read-back buffer")
         end
-        mapped = Ptr{UInt8}(@ccall libwgpu.wgpuBufferGetConstMappedRange(staging::Handle, 0::Csize_t, (4 + len)::Csize_t)::Ptr{Cvoid})
+        mapped = Ptr{UInt8}(@ccall libwgpu_native.wgpuBufferGetConstMappedRange(staging::Handle, 0::Csize_t, (4 + len)::Csize_t)::Ptr{Cvoid})
         flag = unsafe_load(Ptr{UInt32}(mapped))
         GC.@preserve out unsafe_copyto!(Ptr{UInt8}(pointer(out)), mapped + 4, len)
-        @ccall libwgpu.wgpuBufferUnmap(staging::Handle)::Cvoid
+        @ccall libwgpu_native.wgpuBufferUnmap(staging::Handle)::Cvoid
         check(ex)
         flag
     finally
-        @ccall libwgpu.wgpuBufferDestroy(staging::Handle)::Cvoid
+        @ccall libwgpu_native.wgpuBufferDestroy(staging::Handle)::Cvoid
         @release Buffer staging
     end
 end

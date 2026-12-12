@@ -25,7 +25,7 @@
 end
 
 @testitem "C layouts and constants match the wgpu-native headers" setup = [Native] begin
-    using zig_jll
+    using zig_jll, wgpu_native_jll
     # compiled against the shipped headers by a C compiler, so the expectations are independent of native.jl
     structs = [
         (:StringView, :WGPUStringView), (:ChainedStruct, :WGPUChainedStruct), (:Future, :WGPUFuture),
@@ -62,7 +62,7 @@ end
         "return 0; }"], "\n")
     dir = mktempdir()
     write(joinpath(dir, "layout.c"), src)
-    run(`$(zig_jll.zig()) cc -I$(joinpath(WebGPU.wgpu_native_dir(), "include")) -o $(joinpath(dir, "layout")) $(joinpath(dir, "layout.c"))`)
+    run(`$(zig_jll.zig()) cc -I$(joinpath(wgpu_native_jll.artifact_dir, "include")) -o $(joinpath(dir, "layout")) $(joinpath(dir, "layout.c"))`)
     lines = readlines(`$(joinpath(dir, "layout"))`)
     @test length(lines) == length(structs) + length(constants)
     for ((T, C), line) in zip(jl_structs, lines)
