@@ -10,6 +10,7 @@ include("device/memory.jl")
 include("device/array.jl")
 include("device/kernel.jl")
 include("device/math.jl")
+include("device/glsl.jl")
 include("compiler.jl")
 include("compiler/Compiler.jl")
 

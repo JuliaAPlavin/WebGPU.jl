@@ -1,5 +1,5 @@
-# Device intrinsics: calls of `_wgsl_*` functions, declared and never defined, that the compiler
-# prints as WGSL. Their methods exist only in `method_table`, so host code reaching one raises a
+# Device intrinsics: calls of `_shader_*` functions, declared and never defined, that the compiler
+# prints as WGSL or GLSL. Their methods exist only in `method_table`, so host code reaching one raises a
 # MethodError instead of referring to a device symbol.
 
 """The method table of device code: intrinsics and overrides of Base methods."""
@@ -11,7 +11,7 @@ end
 
 const LLVM_TYPES = (UInt32 = "i32", Float32 = "float", Nothing = "void")
 
-# `@intrinsic name(x::T, ...)::R "attributes"` defines `name` as a call of `_wgsl_name`
+# `@intrinsic name(x::T, ...)::R "attributes"` defines `name` as a call of `_shader_name`
 macro intrinsic(sig, attributes::String)
     Meta.isexpr(sig, :(::), 2) || error("@intrinsic expects name(args...)::R")
     call, R = sig.args
@@ -20,10 +20,10 @@ macro intrinsic(sig, attributes::String)
     argtypes = [a.args[2] for a in args]
     lt(T::Symbol) = getfield(LLVM_TYPES, T)
     params = join(("$(lt(T)) %$k" for (k, T) in enumerate(argtypes)), ", ")
-    body = R === :Nothing ? "call void @_wgsl_$name($params)\n  ret void" :
-                            "%r = call $(lt(R)) @_wgsl_$name($params)\n  ret $(lt(R)) %r"
+    body = R === :Nothing ? "call void @_shader_$name($params)\n  ret void" :
+                            "%r = call $(lt(R)) @_shader_$name($params)\n  ret $(lt(R)) %r"
     ir = """
-        declare $(lt(R)) @_wgsl_$name($(join(lt.(argtypes), ", "))) #1
+        declare $(lt(R)) @_shader_$name($(join(lt.(argtypes), ", "))) #1
         define $(lt(R)) @entry($params) #0 {
           $body
         }
@@ -45,8 +45,8 @@ end
 @intrinsic global_id(dim::UInt32)::UInt32 "memory(none) speculatable"
 @intrinsic num_workgroups(dim::UInt32)::UInt32 "memory(none) speculatable"
 
-# WGSL builtin functions: `_wgsl_fn_<name>` prints as `<name>(...)`, `_wgsl_fn_<name>_<member>` as
-# `<name>(...).<member>`
+# builtin functions: in WGSL, `_shader_fn_<name>` prints as `<name>(...)`, `_shader_fn_<name>_<member>`
+# as `<name>(...).<member>`; in GLSL, as the counterpart of that
 for name in (:sin, :cos, :tan, :asin, :acos, :atan, :sinh, :cosh, :tanh, :asinh, :acosh, :atanh,
              :exp, :exp2, :log, :log2, :sign, :radians, :degrees, :frexp_fract, :modf_fract, :modf_whole)
     @eval @intrinsic $(Symbol(:fn_, name))(x::Float32)::Float32 "memory(none) speculatable"

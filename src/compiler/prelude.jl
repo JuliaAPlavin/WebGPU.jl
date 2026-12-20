@@ -1,4 +1,4 @@
-# WGSL helper functions, included in a module when it uses them. 64-bit integers are
+# Helper functions in each language, included in a text when it uses them. 64-bit integers are
 # `vec2<u32>(low, high)`. WGSL masks shift amounts to the operand's width, so shifts by 32 or more
 # of a 32-bit word are spelled out.
 
@@ -7,7 +7,7 @@ struct Helper
     code::String
 end
 
-const PRELUDE = (
+const WGSL_PRELUDE = (
 jl_nonfinite = Helper([], "fn jl_nonfinite(bits: u32) -> f32 { return bitcast<f32>(bits); }"),
 # the class of `x` as the bit of `llvm.is.fpclass`: signaling NaN, quiet NaN, then -inf, -normal,
 # -subnormal, -0, +0, +subnormal, +normal, +inf
@@ -211,17 +211,62 @@ jl_i64_cttz = Helper([], "fn jl_i64_cttz(a: vec2<u32>) -> vec2<u32> { return vec
 jl_i64_ctpop = Helper([], "fn jl_i64_ctpop(a: vec2<u32>) -> vec2<u32> { return vec2<u32>(countOneBits(a.x) + countOneBits(a.y), 0u); }"),
 )
 
-"""The code of the helpers `used` and of the ones they use, each after its dependencies."""
-function prelude(used)
+# GLSL: the helpers without 64-bit integers
+const GLSL_PRELUDE = (
+jl_nonfinite = Helper([], "float jl_nonfinite(uint bits) { return uintBitsToFloat(bits); }"),
+jl_fpclass = Helper([], """
+uint jl_fpclass(float x) {
+  uint b = floatBitsToUint(x);
+  uint e = b & 0x7f800000u;
+  uint m = b & 0x007fffffu;
+  bool negative = (b >> 31u) == 1u;
+  if (e == 0x7f800000u) {
+    if (m == 0u) { return negative ? 4u : 512u; }
+    return (m & 0x00400000u) != 0u ? 2u : 1u;
+  }
+  if (e == 0u) {
+    if (m == 0u) { return negative ? 32u : 64u; }
+    return negative ? 16u : 128u;
+  }
+  return negative ? 8u : 256u;
+}"""),
+jl_isnan = Helper([], "bool jl_isnan(float x) { return (floatBitsToUint(x) & 0x7fffffffu) > 0x7f800000u; }"),
+jl_round = Helper([], """
+float jl_round(float x) {
+  float t = trunc(x);
+  return abs(x - t) >= 0.5f ? t + sign(x) : t;
+}"""),
+jl_fshl = Helper([], """
+uint jl_fshl(uint a, uint b, uint s) {
+  uint n = s & 31u;
+  if (n == 0u) { return a; }
+  return (a << n) | (b >> (32u - n));
+}"""),
+jl_fshr = Helper([], """
+uint jl_fshr(uint a, uint b, uint s) {
+  uint n = s & 31u;
+  if (n == 0u) { return b; }
+  return (b >> n) | (a << (32u - n));
+}"""),
+jl_u32_to_f32 = Helper([], "float jl_u32_to_f32(uint x) { return float(x); }"),
+jl_i32_to_f32 = Helper([], "float jl_i32_to_f32(uint x) { return float(int(x)); }"),
+)
+
+"""The helper functions of the language."""
+prelude(::Unit{WGSL}) = WGSL_PRELUDE
+prelude(::Unit{GLSL}) = GLSL_PRELUDE
+
+"""The code of the helpers that the text of `unit` uses and of the ones they use, each after its dependencies."""
+function helpercode(unit::Unit)
     out = String[]
     seen = Set{Symbol}()
     function visit(name)
         name in seen && return
         push!(seen, name)
-        h = getfield(PRELUDE, name)
+        h = getfield(prelude(unit), name)
         foreach(visit, h.deps)
         push!(out, h.code)
     end
-    foreach(visit, sort!(collect(used)))
-    join(out, "\n")
+    foreach(visit, sort!(collect(unit.helpers)))
+    out
 end

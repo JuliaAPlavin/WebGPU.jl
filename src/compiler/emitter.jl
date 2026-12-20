@@ -1,18 +1,24 @@
-# State of printing one LLVM function as the body of the WGSL entry point, WGSL types, constants.
+# State of printing one LLVM function as the body of a WGSL or GLSL function, types, constants.
 #
 # Values: i1 is `bool`; other integers of up to 32 bits are `u32`, of up to 64 bits
 # `vec2<u32>(low, high)` (operations in the prelude), zero-extended from their width; pointers,
 # which only point into the stack (`stk`, the allocas), are `u32` byte offsets; aggregates are
-# WGSL structs and arrays. Every generated identifier has a prefix that no WGSL keyword or
-# reserved word has: values `v`, temporaries `t`, struct types `S`, members `m`, helpers `jl_`.
+# structs and arrays (these are the WGSL names of the types, see language.jl for GLSL's). Every
+# generated identifier has a prefix that no keyword or reserved word has: values `v`,
+# temporaries `t`, struct types `S`, members `m`, helpers `jl_`.
 
-struct WGSLError <: Exception
+abstract type Language end
+struct WGSL <: Language end
+struct GLSL <: Language end
+
+struct ShaderError <: Exception
+    language::Type{<:Language}
     msg::String
     backtrace::Vector{Base.StackTraces.StackFrame}
 end
 
-function Base.showerror(io::IO, e::WGSLError)
-    print(io, "WGSL compilation failed: ", e.msg)
+function Base.showerror(io::IO, e::ShaderError)
+    print(io, nameof(e.language), " compilation failed: ", e.msg)
     if !isempty(e.backtrace)
         print(io, "\nStacktrace:")
         for (k, frame) in enumerate(e.backtrace)
@@ -21,24 +27,29 @@ function Base.showerror(io::IO, e::WGSLError)
     end
 end
 
-mutable struct Emitter
+"""What the functions of one shader text share."""
+struct Unit{L<:Language}
+    structs::Dict{LLVM.StructType,String}
+    structdecls::Vector{String}
+    helpers::Set{Symbol}                      # prelude functions used
+end
+Unit{L}() where {L} = Unit{L}(Dict(), String[], Set())
+
+mutable struct Emitter{L<:Language}
+    const unit::Unit{L}
     dl::LLVM.DataLayout
     inst::Union{Nothing,LLVM.Instruction}     # being printed, for error backtraces
     names::Dict{LLVM.Value,String}
     vars::Set{LLVM.Value}                     # values in function-scope `var`s, the others are `let`s
-    structs::Dict{LLVM.StructType,String}
-    structdecls::Vector{String}
     allocas::Dict{LLVM.Value,Int}             # byte offset in the stack
     stackbytes::Int
-    helpers::Set{Symbol}                      # prelude functions used
     out::IOBuffer
     depth::Int                                # brace nesting
     maxdepth::Int
 end
 
-function Emitter(fn::LLVM.Function)
-    E = Emitter(LLVM.datalayout(LLVM.parent(fn)), nothing, Dict(), Set(), Dict(), String[], Dict(), 0,
-                Set(), IOBuffer(), 0, 0)
+function Emitter(unit::Unit{L}, fn::LLVM.Function) where {L}
+    E = Emitter{L}(unit, LLVM.datalayout(LLVM.parent(fn)), nothing, Dict(), Set(), Dict(), 0, IOBuffer(), 0, 0)
     for bb in LLVM.blocks(fn), inst in LLVM.instructions(bb)
         E.inst = inst
         LLVM.value_type(inst) isa LLVM.VoidType || (E.names[inst] = "v$(length(E.names) + 1)")
@@ -49,8 +60,10 @@ function Emitter(fn::LLVM.Function)
     return E
 end
 
-unsupported(E::Emitter, msg::AbstractString) =
-    throw(WGSLError(msg, E.inst === nothing ? Base.StackTraces.StackFrame[] : GPUCompiler.backtrace(E.inst)))
+language(::Emitter{L}) where {L} = nameof(L)
+
+unsupported(E::Emitter{L}, msg::AbstractString) where {L} =
+    throw(ShaderError(L, msg, E.inst === nothing ? Base.StackTraces.StackFrame[] : GPUCompiler.backtrace(E.inst)))
 
 # allocas share one word array, so that a pointer is one offset whichever alloca it points into
 function allocate!(E::Emitter, inst::LLVM.AllocaInst)
@@ -65,28 +78,33 @@ line!(E::Emitter, s::AbstractString) = (print(E.out, "  "^(E.depth + 1), s, "\n"
 
 # ---- types ----
 
-wgsltype(E::Emitter, t::LLVM.IntegerType) = intwidth(E, t) == 1 ? "bool" : intwidth(E, t) <= 32 ? "u32" : "vec2<u32>"
-wgsltype(E::Emitter, ::LLVM.FloatType) = "f32"
-wgsltype(E::Emitter, ::LLVM.PointerType) = "u32"
-function wgsltype(E::Emitter, t::LLVM.ArrayType)
+function typename(E::Emitter, t::LLVM.IntegerType)
+    T, w = typenames(E), intwidth(E, t)
+    w == 1 ? T.bool : w <= 32 ? T.u32 : T.u64
+end
+typename(E::Emitter, ::LLVM.FloatType) = typenames(E).f32
+typename(E::Emitter, ::LLVM.PointerType) = typenames(E).u32
+function typename(E::Emitter, t::LLVM.ArrayType)
     n = LLVM.array_length(t)
-    n == 0 && unsupported(E, "an empty LLVM array type, which WGSL cannot express")
-    "array<$(wgsltype(E, LLVM.element_type(t))), $n>"
+    n == 0 && unsupported(E, "an empty LLVM array type, which $(language(E)) cannot express")
+    arraytype(E, LLVM.element_type(t), n)
 end
-wgsltype(E::Emitter, t::LLVM.StructType) = get(E.structs, t) do
-    fields = map(el -> wgsltype(E, el), LLVM.elements(t))
-    isempty(fields) && unsupported(E, "an empty LLVM struct type, which WGSL cannot express")
-    length(fields) > 1023 && unsupported(E, "a struct of $(length(fields)) fields: WGSL allows 1023")
-    typedepth(t) > 15 && unsupported(E, "a type nested $(typedepth(t)) levels deep: WGSL allows 15")
-    name = "S$(length(E.structs) + 1)"
-    push!(E.structdecls, "struct $name { " * join(("m$(k - 1): $f" for (k, f) in enumerate(fields)), ", ") * " }")
-    E.structs[t] = name
+typename(E::Emitter, t::LLVM.StructType) = get(E.unit.structs, t) do
+    fields = map(el -> typename(E, el), LLVM.elements(t))
+    isempty(fields) && unsupported(E, "an empty LLVM struct type, which $(language(E)) cannot express")
+    name = "S$(length(E.unit.structs) + 1)"
+    push!(E.unit.structdecls, structdecl(E, name, t, fields))
+    E.unit.structs[t] = name
 end
-wgsltype(E::Emitter, t::LLVM.DoubleType) = unsupported(E, "Float64 is not supported: WGSL has no 64-bit floating point")
-wgsltype(E::Emitter, t::LLVM.HalfType) = unsupported(E, "Float16 is not supported")
-wgsltype(E::Emitter, t::LLVM.VectorType) =
+typename(E::Emitter, t::LLVM.DoubleType) = unsupported(E, "Float64 is not supported in $(language(E))")
+typename(E::Emitter, t::LLVM.HalfType) = unsupported(E, "Float16 is not supported")
+typename(E::Emitter, t::LLVM.VectorType) =
     unsupported(E, "the SIMD vector type $t (e.g. from `VecElement` tuples or `SIMD.jl`) is not supported")
-wgsltype(E::Emitter, t::LLVM.LLVMType) = unsupported(E, "the LLVM type $t is not supported")
+typename(E::Emitter, t::LLVM.LLVMType) = unsupported(E, "the LLVM type $t is not supported")
+
+"""The element types of an aggregate."""
+elementtypes(t::LLVM.StructType) = collect(LLVM.elements(t))
+elementtypes(t::LLVM.ArrayType) = fill(LLVM.element_type(t), LLVM.array_length(t))
 
 typedepth(t::LLVM.StructType) = 1 + maximum(typedepth, LLVM.elements(t); init = 0)
 typedepth(t::LLVM.ArrayType) = 1 + typedepth(LLVM.element_type(t))
@@ -103,7 +121,7 @@ intwidth(E::Emitter, ::LLVM.PointerType) = 32
 isint(t::LLVM.LLVMType, w) = t isa LLVM.IntegerType && LLVM.width(t) == w
 
 """Size and alignment of the WGSL type of `t` (WGSL's memory layout rules)."""
-function wgsllayout(E::Emitter, t::LLVM.LLVMType)
+function wgsllayout(E::Emitter{WGSL}, t::LLVM.LLVMType)
     if t isa LLVM.StructType
         size, align = 0, 1
         for el in LLVM.elements(t)
@@ -116,25 +134,25 @@ function wgsllayout(E::Emitter, t::LLVM.LLVMType)
         s, a = wgsllayout(E, LLVM.element_type(t))
         return (LLVM.array_length(t) * cld(s, a) * a, a)
     end
-    n = wgsltype(E, t) == "vec2<u32>" ? 8 : 4
+    n = typename(E, t) == typenames(E).u64 ? 8 : 4
     return (n, n)
 end
 
 # ---- values ----
 
-"""The WGSL zero value of `t`, which also stands for undef and poison."""
-zerovalue(E::Emitter, t::LLVM.LLVMType) = "$(wgsltype(E, t))()"
-
 u32lit(x::Integer) = "$(Int64(x % UInt32))u"
 
 function f32lit(E::Emitter, x::Float32)
     # WGSL rejects constant expressions with infinite or NaN values: a call is not one
-    isfinite(x) || (push!(E.helpers, :jl_nonfinite); return "jl_nonfinite($(u32lit(reinterpret(UInt32, x))))")
+    isfinite(x) || return helper!(E, :jl_nonfinite, u32lit(reinterpret(UInt32, x)))
     s = replace(string(abs(x)), 'f' => 'e') * "f"
     signbit(x) ? "(-$s)" : s
 end
 
-"""The WGSL expression of `v`."""
+"""The 64-bit integer of the words `lo` and `hi`."""
+wide(E::Emitter, lo, hi) = "$(typenames(E).u64)($lo, $hi)"
+
+"""The expression of `v`."""
 function ex(E::Emitter, v::LLVM.Value)
     haskey(E.names, v) && return E.names[v]
     t = LLVM.value_type(v)
@@ -143,16 +161,16 @@ function ex(E::Emitter, v::LLVM.Value)
         u = LLVM.API.LLVMConstIntGetZExtValue(v)
         w == 1 && return u == 0 ? "false" : "true"
         w <= 32 && return u32lit(u)
-        return "vec2<u32>($(u32lit(u)), $(u32lit(u >> 32)))"
+        return wide(E, u32lit(u), u32lit(u >> 32))
     elseif v isa LLVM.ConstantFP
-        t isa LLVM.FloatType || wgsltype(E, t)
+        t isa LLVM.FloatType || typename(E, t)
         return f32lit(E, Float32(LLVM.API.LLVMConstRealGetDouble(v, Ref{LLVM.API.LLVMBool}())))
     elseif v isa Union{LLVM.UndefValue,LLVM.PoisonValue,LLVM.ConstantAggregateZero,LLVM.PointerNull}
         return zerovalue(E, t)
     elseif v isa Union{LLVM.ConstantStruct,LLVM.ConstantArray,LLVM.ConstantDataArray}
         n = t isa LLVM.StructType ? length(LLVM.elements(t)) : LLVM.array_length(t)
         parts = [ex(E, LLVM.Value(LLVM.API.LLVMGetAggregateElement(v, k - 1))) for k in 1:n]
-        return "$(wgsltype(E, t))($(join(parts, ", ")))"
+        return "$(typename(E, t))($(join(parts, ", ")))"
     elseif v isa LLVM.GlobalVariable
         unsupported(E, "the global variable @$(LLVM.name(v)): global constants (lookup tables, or constant " *
                        "tuples and arrays indexed at run time) are not supported")
@@ -164,5 +182,6 @@ end
 
 """Define the value of `inst` as `expr`."""
 function def!(E::Emitter, inst::LLVM.Instruction, expr::AbstractString)
-    inst in E.vars ? line!(E, "$(E.names[inst]) = $expr;") : line!(E, "let $(E.names[inst]) = $expr;")
+    name = E.names[inst]
+    line!(E, inst in E.vars ? "$name = $expr;" : definition(E, name, LLVM.value_type(inst), expr))
 end

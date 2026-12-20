@@ -42,3 +42,21 @@ device's methods, so also for functions that read device arrays. A constant of t
 like [`kernel_info`](@ref).
 """
 function result_eltype end
+
+"""
+    WebGPU.glsl(fs::NamedTuple, D::Type, X::Type) -> String
+
+GLSL functions with the names of `fs`, where `name(x)` computes `fs.name(data::D, x::X)`: the same
+text for `#version 410 core` and `#version 300 es`.
+
+- `X` and the result of each function consist of 1 to 4 Float32s: `float`, `vec2`, `vec3` or `vec4`.
+- The primitive fields of `D`, which are Float32, Int32, UInt32 or Bool, are read from the uniforms
+  `jl_u1`, `jl_u2`, ...: [`uniforms`](@ref) gives their values. A [`Texture`](@ref) in `D` reads a
+  sampler. The program declares the uniforms and the samplers before this text, and for
+  `#version 300 es` the default precision `highp` of `float`, `int` and its samplers.
+- The functions capture nothing. GLSL cannot report exceptions, so code that may throw one is
+  an error, as is 64-bit integer arithmetic.
+
+A constant of the calling code, like [`kernel_info`](@ref).
+"""
+function glsl end

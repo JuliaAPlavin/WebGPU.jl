@@ -1,8 +1,9 @@
-# The structured code as WGSL statements.
+# The structured code as statements.
 #
-# A value is a `let` where it is defined if that scope encloses all its uses; otherwise, and for
-# phis, it is a function-scope `var`, assigned where the value is defined (a phi on each edge
-# into its block). The scopes are known from a first pass over the code, which prints nothing.
+# A value is a constant (WGSL's `let`) where it is defined if that scope encloses all its uses;
+# otherwise, and for phis, it is a function-scope variable, assigned where the value is defined
+# (a phi on each edge into its block). The scopes are known from a first pass over the code, which
+# prints nothing.
 
 mutable struct Printer
     E::Emitter
@@ -61,12 +62,12 @@ end
 
 function pr!(P::Printer, n::Loop, ::Bool)
     body = nested(P, n.body, true)
-    P.dry || enclose!(P.E, "loop {", body)
+    P.dry || enclose!(P.E, loophead(P.E), body)
 end
 
 pr!(P::Printer, ::Break, ::Bool) = say!(P, "break;")
 pr!(P::Printer, ::Continue, looptail::Bool) = looptail || say!(P, "continue;")
-pr!(P::Printer, ::Return, ::Bool) = say!(P, "return;")
+pr!(P::Printer, ::Return, ::Bool) = say!(P, returnstatement(P.E))
 
 function pr!(P::Printer, n::Code, ::Bool)
     P.blockscope[n.block] = P.scope
@@ -84,30 +85,30 @@ function pr!(P::Printer, n::Moves, ::Bool)
     P.dry && return
     E = P.E
     from = P.cfg.blocks[n.from]
-    moves = Tuple{String,String}[]
+    moves = @NamedTuple{dst::String, src::String, type::LLVM.LLVMType}[]
     for phi in LLVM.instructions(P.cfg.blocks[n.to])
         phi isa LLVM.PHIInst || break
         E.inst = phi
         v = only(unique(v for (v, b) in LLVM.incoming(phi) if b == from))
-        push!(moves, (E.names[phi], ex(E, v)))
+        push!(moves, (; dst = E.names[phi], src = ex(E, v), type = LLVM.value_type(phi)))
     end
     E.inst = nothing
     # a parallel copy: a source that is a phi assigned here is read before the assignments
-    targets = Set(first.(moves))
+    targets = Set(m.dst for m in moves)
     renamed = Dict{String,String}()
-    for (_, src) in moves
+    for (; src, type) in moves
         if src in targets && !haskey(renamed, src)
             t = "t$(P.temporaries += 1)"
-            line!(E, "let $t = $src;")
+            line!(E, definition(E, t, type, src))
             renamed[src] = t
         end
     end
-    for (dst, src) in moves
+    for (; dst, src) in moves
         dst == src || line!(E, "$dst = $(get(renamed, src, src));")
     end
 end
 
-# ---- let or var ----
+# ---- constant or variable ----
 
 within(P::Printer, scope::Int, outer::Int) = (while scope != 0 && scope != outer; scope = P.scopeparent[scope]; end; scope == outer)
 

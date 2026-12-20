@@ -1,0 +1,288 @@
+@testmodule GLHarness begin
+    using WebGPU, ModernGL, Test
+    import GLFW
+
+    # a hidden 4.1 core context, current for every test item
+    GLFW.WindowHint(GLFW.VISIBLE, false)
+    GLFW.WindowHint(GLFW.CONTEXT_VERSION_MAJOR, 4)
+    GLFW.WindowHint(GLFW.CONTEXT_VERSION_MINOR, 1)
+    GLFW.WindowHint(GLFW.OPENGL_PROFILE, GLFW.OPENGL_CORE_PROFILE)
+    GLFW.WindowHint(GLFW.OPENGL_FORWARD_COMPAT, true)
+    const window = GLFW.CreateWindow(16, 16, "WebGPU tests")
+    GLFW.MakeContextCurrent(window)
+
+    get1(f, args...) = (r = Ref{GLint}(0); f(args..., r); r[])
+    gen(f) = (r = Ref{GLuint}(0); f(1, r); r[])
+    glBindVertexArray(gen(glGenVertexArrays))
+    glBindFramebuffer(GL_FRAMEBUFFER, gen(glGenFramebuffers))
+
+    function checked(obj, status, getiv, getlog)
+        get1(getiv, obj, status) == GL_TRUE && return obj
+        log = zeros(UInt8, 4096)
+        getlog(obj, length(log), C_NULL, log)
+        error("GLSL: ", GC.@preserve log unsafe_string(pointer(log)))
+    end
+    function shader(kind, src)
+        s = glCreateShader(kind)
+        GC.@preserve src glShaderSource(s, 1, Ref(pointer(src)), Ref(GLint(ncodeunits(src))))
+        glCompileShader(s)
+        checked(s, GL_COMPILE_STATUS, glGetShaderiv, glGetShaderInfoLog)
+    end
+    function program(frag)
+        p = glCreateProgram()
+        glAttachShader(p, shader(GL_VERTEX_SHADER, """
+            #version 410 core
+            void main() { gl_Position = vec4(vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0), 0.0, 1.0); }
+            """))
+        glAttachShader(p, shader(GL_FRAGMENT_SHADER, frag))
+        glLinkProgram(p)
+        checked(p, GL_LINK_STATUS, glGetProgramiv, glGetProgramInfoLog)
+    end
+
+    "Bind a new texture of the texels `data` (or uninitialized) to `unit`."
+    function texture(unit, format, components, size, data, filter)
+        target = length(size) == 2 ? GL_TEXTURE_2D : GL_TEXTURE_3D
+        glActiveTexture(GL_TEXTURE0 + unit)
+        t = gen(glGenTextures)
+        glBindTexture(target, t)
+        teximage = length(size) == 2 ? glTexImage2D : glTexImage3D
+        teximage(target, 0, format, size..., 0, components, GL_FLOAT, data)
+        for (k, v) in ((GL_TEXTURE_MIN_FILTER, filter), (GL_TEXTURE_MAG_FILTER, filter), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
+                       (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE))
+            glTexParameteri(target, k, v)
+        end
+        t
+    end
+
+    uniformtype(::Float32) = "float"
+    uniformtype(::Int32) = "int"
+    uniformtype(::UInt32) = "uint"
+    uniformtype(::Bool) = "bool"
+    setuniform(l, v::Float32) = glUniform1f(l, v)
+    setuniform(l, v::Union{Int32,Bool}) = glUniform1i(l, v)
+    setuniform(l, v::UInt32) = glUniform1ui(l, v)
+
+    ncomponents(T) = sizeof(T) ÷ 4
+    "The Float32s of `v`, followed by zeros."
+    components(v::T) where {T} = (n = ncomponents(T); (only(reinterpret(NTuple{n,Float32}, [v]))..., ntuple(_ -> 0.0f0, 4 - n)...))
+
+    """
+        gl(fs, data, xs; textures = ()) -> NamedTuple
+
+    The [`components`](@ref) of what the GLSL functions of `fs` return for each of `xs`, by name.
+    `textures[k]` is the array behind `jl_tk`.
+    """
+    function gl(fs::NamedTuple, data, xs::Vector{X}; textures = ()) where {X}
+        uniforms = WebGPU.uniforms(data)
+        text = """
+            $(join("uniform $(uniformtype(v)) $k;\n" for (k, v) in pairs(uniforms)))
+            $(join("uniform highp sampler$(ndims(t))D jl_t$k;\n" for (k, t) in enumerate(textures)))
+            $(WebGPU.glsl(fs, typeof(data), X))
+            """
+        texture(0, GL_RGBA32F, GL_RGBA, (length(xs), 1), components.(xs), GL_NEAREST)
+        foreach(((k, t),) -> texture(k, GL_R32F, GL_RED, size(t), t, GL_LINEAR), enumerate(textures))
+        out = texture(length(textures) + 1, GL_RGBA32F, GL_RGBA, (length(xs), 1), C_NULL, GL_NEAREST)
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0)
+        glViewport(0, 0, length(xs), 1)
+        results = map(keys(fs), values(fs)) do name, f
+            n = ncomponents(WebGPU.result_eltype(typeof(f), Tuple{typeof(data),X}))
+            p = program("""
+                #version 410 core
+                $text
+                uniform highp sampler2D xs;
+                out vec4 result;
+                void main() {
+                  vec4 x = texelFetch(xs, ivec2(gl_FragCoord.xy), 0);
+                  result = vec4($name(x.$("xyzw"[1:ncomponents(X)]))$(", 0.0"^(4 - n)));
+                }
+                """)
+            glUseProgram(p)
+            foreach(((k, v),) -> setuniform(glGetUniformLocation(p, string(k)), v), pairs(uniforms))
+            foreach(k -> glUniform1i(glGetUniformLocation(p, "jl_t$k"), k), eachindex(textures))
+            glDrawArrays(GL_TRIANGLES, 0, 3)
+            r = Vector{NTuple{4,Float32}}(undef, length(xs))
+            glReadPixels(0, 0, length(xs), 1, GL_RGBA, GL_FLOAT, r)
+            glDeleteProgram(p)
+            r
+        end
+        @test glGetError() == GL_NO_ERROR
+        NamedTuple{keys(fs)}(results)
+    end
+
+    """Whether the GLSL function of `f` and `f` [`agree`](@ref) on `xs`, within `ulps` or `abstol`."""
+    function check_gl(agree, f, data, xs; ulps = 0, abstol = 0.0f0)
+        g, c = gl((; f), data, xs).f, map(x -> components(f(data, x)), xs)
+        ok = map((a, b) -> all(agree.(a, b; ulps, abstol)), g, c)
+        all(ok) || @warn "disagreements" f first(zip(xs[.!ok], g[.!ok], c[.!ok]), 5)
+        all(ok)
+    end
+
+    export gl, check_gl, components
+end
+
+@testitem "GLSL: arithmetic, conversions and math" setup = [Harness, GLHarness] begin
+    values = Float32[0, 1, -1, 0.5, -0.5, 1.5, 2.5, -2.5, 3, -7.25, 10, 100.75, -1000, 1f-3, 12345.678]
+    xs = vec(tuple.(values, permutedims(values)))
+    int(x) = unsafe_trunc(Int32, x)
+    uint(x) = int(x) % UInt32
+    normal(x) = Base.llvmcall(("""
+        declare i1 @llvm.is.fpclass.f32(float, i32 immarg)
+        define i8 @entry(float %0) #0 {
+          %c = call i1 @llvm.is.fpclass.f32(float %0, i32 264)
+          %r = zext i1 %c to i8
+          ret i8 %r
+        }
+        attributes #0 = { alwaysinline }""", "entry"), Bool, Tuple{Float32}, x)
+    exact = [(x, y) -> x + y, (x, y) -> x - y, (x, y) -> x * y, (x, y) -> -abs(x), copysign, min, max,
+             (x, y) -> floor(x) + ceil(y), (x, y) -> trunc(x), (x, y) -> round(x), (x, y) -> round(x, RoundNearestTiesAway),
+             (x, y) -> ((r, o) = Base.add_with_overflow(uint(x) << 20, uint(y) << 20); Float32(r >> 20) + Float32(o)),
+             # LLVM intrinsics that Base's functions seldom become
+             (x, y) -> Float32(normal(x)), (x, y) -> ccall("llvm.round.f32", llvmcall, Float32, (Float32,), x),
+             (x, y) -> sign(x), (x, y) -> clamp(x, -1.0f0, 2.0f0), (x, y) -> sum(modf(x)), (x, y) -> modf(x)[1],
+             (x, y) -> sum(Float32.((x < y, x == y, x != y, !(x < y), isnan(x / y), isfinite(x / y))) .* (1, 2, 4, 8, 16, 32)),
+             (x, y) -> ifelse((x > 0) & (y > 0) | (x < -1) ⊻ (y < 1), x, y),
+             (x, y) -> ifelse(x > 0, Inf32, -Inf32) == y ? x : y,
+             # integers of up to 32 bits; divisors that are neither 0 nor -1 throw nothing
+             (x, y) -> Float32(int(x) * int(y) - int(y)), (x, y) -> Float32(uint(x) >> 8), (x, y) -> Float32(int(x) >> 1),
+             (x, y) -> Float32(rem(int(x), Int32(7))), (x, y) -> Float32(div(int(x), Int32(7))),
+             (x, y) -> Float32(uint(x) % UInt32(7)), (x, y) -> Float32(int(x) % Int8), (x, y) -> Float32(int(x) % UInt8),
+             (x, y) -> Float32(max(int(x), int(y)) & int(x) | int(y) ⊻ Int32(5)), (x, y) -> Float32(abs(int(x))),
+             (x, y) -> Float32(bitrotate(uint(x), int(y)) >> 8), (x, y) -> Float32(bitrotate(uint(x), -int(y)) >> 8), (x, y) -> Float32(cmp(int(x), int(y)) % Int32)]
+    for f in exact
+        @test check_gl(agree, (_, x) -> f(x...), nothing, xs)
+    end
+    math = [(x, y) -> x / y, (x, y) -> sqrt(abs(x)), (x, y) -> exp(x / 100), (x, y) -> exp2(x / 100), (x, y) -> log(abs(x) + 1),
+            (x, y) -> log2(abs(x) + 1), (x, y) -> (abs(x) + 1)^(y / 1000), (x, y) -> muladd(x, y, 1.0f0), (x, y) -> fma(x, y, 1.0f0),
+            hypot, (x, y) -> deg2rad(x), (x, y) -> x^3]
+    for f in math
+        keep = filter(x -> isfinite(f(x...)), xs)
+        @test check_gl(agree, (_, x) -> f(x...), nothing, keep; ulps = 128, abstol = 1f-5)
+    end
+    angles = [(sin(Float32(i)) * 3, cos(Float32(i)) * 3) for i in 1:100]
+    for f in ((x, y) -> sin(x), (x, y) -> cos(x), atan, (x, y) -> atan(x), (x, y) -> asin(x / 3), (x, y) -> acos(x / 3),
+              (x, y) -> tanh(x), (x, y) -> sinh(x), (x, y) -> cosh(x), (x, y) -> asinh(x), (x, y) -> tan(x / 3),
+              (x, y) -> rem(x, 0.7f0))
+        @test check_gl(agree, (_, x) -> f(x...), nothing, angles; ulps = 64, abstol = 1f-3)
+    end
+end
+
+@testitem "GLSL: control flow and stack memory" setup = [Harness, GLHarness] begin
+    xs = Float32[-100, -3, -0.5, 0, 0.5, 1, 3, 17, 200]
+    function nested(_, x)
+        s = 0.0f0
+        for i in Int32(1):Int32(10)
+            i == 3 && continue
+            for j in Int32(1):i
+                j > 4 && break
+                s += x * j
+                s > 1000 && return -s
+            end
+        end
+        s
+    end
+    function swapping(_, x)         # values that loops exchange
+        a, b = x, 1.0f0
+        while a < 50
+            a, b = b + 2, a + 3
+        end
+        a - b
+    end
+    branches(_, x) = x > 1 ? (x > 10 ? x / 2 : x - 2) : x < -1 ? -x : 4x
+    # a tuple indexed at run time is in stack memory
+    indexed(_, x) = (t = (x, 2x, 3x, 4x); @inbounds t[unsafe_trunc(Int32, clamp(x, 1, 4))])
+    for f in (nested, swapping, branches, indexed)
+        @test check_gl(agree, f, nothing, xs)
+    end
+end
+
+@testitem "GLSL: vectors, uniforms, several functions in one text" setup = [Harness, GLHarness] begin
+    using StaticArrays, LinearAlgebra
+    struct Blob
+        center::SVector{3,Float32}
+        inverted::Bool              # followed by padding
+        count::Int32
+        shape::@NamedTuple{width::Float32, bits::UInt32}
+    end
+    blob = Blob(SVector(0.5, -1, 2), true, Int32(-3), (width = 1.5f0, bits = 0xfffffff0))
+    @test WebGPU.uniforms(blob) ===
+          (jl_u1 = 0.5f0, jl_u2 = -1.0f0, jl_u3 = 2.0f0, jl_u4 = true, jl_u5 = Int32(-3), jl_u6 = 1.5f0, jl_u7 = 0xfffffff0)
+    value(b, p) = (d = norm(p - b.center) / b.shape.width; b.inverted ? -d : d)
+    integers(b, p) = SVector(b.count + p[1], Float32(b.shape.bits >> 4))
+    rounded(b, p) = round.(p, RoundNearestTiesAway) + b.center
+    widened(b, p) = (p..., round(value(b, p), RoundNearestTiesAway))
+    fs = (; value, integers, rounded, widened)
+    ps = [SVector{3,Float32}(i / 3, 4 - i, i^2 / 16) for i in 1:40]
+    results = gl(fs, blob, ps)
+    for (g, f) in zip(results, fs)
+        @test all(all(agree.(a, components(f(blob, p)); ulps = 8)) for (a, p) in zip(g, ps))
+    end
+    text = WebGPU.glsl(fs, Blob, SVector{3,Float32})
+    @test count("bool jl_isnan(float x)", text) == 1
+    @test occursin("float value(vec3 x)", text) && occursin("vec2 integers(vec3 x)", text) &&
+          occursin("vec3 rounded(vec3 x)", text) && occursin("vec4 widened(vec3 x)", text)
+    # one and two components in
+    @test check_gl(agree, (b, x) -> x + b.center[1], blob, Float32[1, 2])
+    @test check_gl(agree, (b, x) -> x.b - x.a, blob, [(a = 1.0f0, b = 5.0f0)])
+end
+
+@testitem "GLSL: textures" setup = [Harness, GLHarness] begin
+    # texels of a linear function: linear filtering gives that function between the texel centers
+    plane(x, y) = 1 + 2x - 3y
+    volume(x, y, z) = plane(x, y) + 5z
+    texels(f, size) = [Float32(f(((Tuple(I) .- 0.5) ./ size)...)) for I in CartesianIndices(size)]
+    f(d, x) = d.scale * d.flat(x[1], x[2]) + d.solid(x...)
+    xs = [(i / 32, j / 32, k / 32) .|> Float32 for i in 4:7:28 for j in 4:5:28 for k in 8:8:24]
+    data = (flat = WebGPU.Texture{2,2}(), scale = 10.0f0, solid = WebGPU.Texture{1,3}())
+    @test WebGPU.uniforms(data) === (jl_u1 = 10.0f0,)
+    g = gl((; f), data, xs; textures = (texels(volume, (4, 8, 2)), texels(plane, (8, 4)))).f
+    c = map(x -> f((flat = plane, scale = 10.0f0, solid = volume), x), xs)
+    @test first.(g) ≈ c rtol = 1f-3
+    @test_throws "2 or 3 dimensions, got 1" WebGPU.Texture{1,1}()
+    A = WebGPUDeviceArray{Float32,1}
+    @test_throws "`texture2` is not supported in WGSL" WebGPU.wgsl(Tuple{typeof(x -> WebGPU.Texture{1,2}()(x, x)), A, A})
+end
+
+@testitem "GLSL is recompiled after a method it calls is redefined" begin
+    @eval inner(x) = x + 1
+    @eval first_(d, x) = inner(x)
+    @eval second_(d, x) = 2x
+    text() = Base.invokelatest(() -> WebGPU.glsl((; first_, second_), Nothing, Float32))
+    a = text()
+    @test text() === a
+    @eval inner(x) = x + 100
+    b = text()
+    @test !occursin("100.0f", a) && occursin("100.0f", b)
+    @eval second_(d, x) = 300x
+    @test occursin("300.0f", text())
+end
+
+@testitem "GLSL: unsupported code is rejected, naming what causes it" begin
+    message(f, D = Nothing, X = Float32) = try
+        WebGPU.glsl((; f), D, X)
+        "compiled"
+    catch e
+        sprint(showerror, e)
+    end
+    @test message((_, x) -> x) == "compiled"
+    m = message((_, x) -> (@assert x > 0; x))
+    @test startswith(m, "GLSL compilation failed: ") && occursin("may throw an exception", m) && occursin("glsl.jl", m)
+    for (f, text) in (((_, x) -> Float32(unsafe_trunc(Int64, x) * 3)) => "64-bit integer arithmetic",
+                      ((_, x) -> ldexp(x, Int32(3))) => "ldexp and frexp are not supported in GLSL",
+                      ((_, x) -> Float32(count_ones(reinterpret(UInt32, x)))) => "bits of integers are not supported in GLSL",
+                      ((_, x) -> Float32(Float64(x) * 1.1)) => "Float64 is not supported in GLSL",
+                      ((_, x) -> Float64(x)) => "the result of the GLSL function `f` must consist of 1 to 4 Float32s, got Float64",
+                      ((_, x) -> ntuple(_ -> x, 5)) => "1 to 4 Float32s")
+        msg = message(f)
+        @test occursin(text, msg) && !occursin("WGSL", msg)
+    end
+    @test occursin("the argument of GLSL functions must consist of 1 to 4 Float32s, got Int32", message((_, x) -> 1.0f0, Nothing, Int32))
+    for T in (Float64, Int64, UInt8)
+        @test occursin("a field of type $T", message((_, x) -> x, @NamedTuple{a::Float32, b::T}))
+        @test_throws "a field of type $T" WebGPU.uniforms((a = 1.0f0, b = T(1)))
+    end
+    @test occursin("must be isbits", message((_, x) -> x, Vector{Float32}))
+    @test occursin("`heap_load` is not supported in GLSL", message((d, x) -> @inbounds(d[1]), WebGPUDeviceArray{Float32,1}))
+    let k = 2.0f0
+        @test occursin("`f` captures values", message((_, x) -> k * x))
+    end
+end

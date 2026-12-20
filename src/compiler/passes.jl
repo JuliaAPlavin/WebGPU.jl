@@ -1,8 +1,8 @@
 # LLVM passes after GPUCompiler's optimization: one function, the entry, of structured control
 # flow, for the emitter.
 
-function prepare!(job::WGSLJob, mod::LLVM.Module, entry::LLVM.Function)
-    # WGSL code is one function; the emitter reports what cannot be inlined (recursion)
+function prepare!(job::ShaderJob, mod::LLVM.Module, entry::LLVM.Function)
+    # the shader code is one function; the emitter reports what cannot be inlined (recursion)
     for f in LLVM.functions(mod)
         (LLVM.isdeclaration(f) || f == entry) && continue
         attrs = LLVM.function_attributes(f)
