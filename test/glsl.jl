@@ -324,6 +324,10 @@ end
     @test WebGPU.texels(Int32.(1:128^3 + 1))[1, 129] == 128^3 + 1
     @test isempty(WebGPU.texels(Int32[]))
 
+    # one index for arrays of different dimensions, as LLVM narrows its arithmetic only if it can everywhere
+    lookup(d, x) = @inbounds (b = d.table[int(x)]; l = d.level[b]; d.cells[l + Int32(1), l + Int32(1), int(x), b])
+    @test check_gl(agree, lookup, (table = rand(Int32(1):Int32(6), 5), level = rand(Int32(0):Int32(2), 6), cells = rand(Float32, 3, 4, 5, 6)), Float32.(1:5))
+
     # next to a texture and numbers
     plane(x, y) = 1 + 2x - 3y
     data(flat) = (offsets = Int32[3, 0, 2, 1], flat, scale = 10.0f0, colors = rand(Xoshiro(1), SVector{3,Float32}, 4, 2), column = Int32(2))

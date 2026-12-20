@@ -94,7 +94,7 @@ const SQUARE = 0x00000080
 
 """The column and the row, from 0, of the texel that holds element `i` of an array."""
 @inline function texelposition(i)
-    square, j = divrem((i - 1) % UInt32, SQUARE^2)
+    square, j = divrem(i % UInt32 - 0x00000001, SQUARE^2)
     row, column = divrem(j, SQUARE)
     squarerow, squarecolumn = divrem(square, SQUARE)
     (SQUARE * squarecolumn + column, SQUARE * squarerow + row)
