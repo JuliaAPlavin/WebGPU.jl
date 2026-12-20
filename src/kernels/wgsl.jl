@@ -39,7 +39,7 @@ function emit_module(fn::LLVM.Function)
     depth = E.maxdepth + 1
     depth <= MAX_NESTING || throw(ShaderError(WGSL,
         "the shader's statements are nested $depth deep, WGSL allows $MAX_NESTING", []))
-    src = join([E.unit.structdecls; join(helpercode(E.unit), "\n");
+    src = join([E.unit.structdecls; helpercode(E.unit);
                 "@group(0) @binding(0) var<storage, read> args: array<u32>;";
                 "@group(0) @binding(1) var<storage, read_write> heap: array<u32>;";
                 "@compute @workgroup_size($(WORKGROUP_SIZE))";

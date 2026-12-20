@@ -162,8 +162,7 @@ end
 """The data of type `D`, from the uniforms."""
 @generated function uniformload(::Type{D}) where {D}
     index = Dict(offset => UInt32(k) for (k, (offset, _)) in enumerate(leaves(D)))
-    prim(offset, P) = P === Float32 ? :(uniform_Float32($(index[offset]))) :
-        P === Bool ? :(uniform_Bool($(index[offset])) != 0x00000000) :
+    prim(offset, P) = P === Bool ? :(uniform_Bool($(index[offset])) != 0x00000000) :
         :(reinterpret($P, $(Symbol(:uniform_, P))($(index[offset]))))
     construct(D, 0, prim)
 end
@@ -225,7 +224,7 @@ function glsl_functions(names, Fs, @nospecialize(D::Type), @nospecialize(Xs::Typ
             body, _ = emit_body(unit, entry)
             "$returned $name($(join([arguments; outs], ", "))) {\n  $returned y1;\n$body}"
         end
-        join([unit.structdecls; helpercode(unit); collect(String, emitted)], "\n") * "\n"
+        join([unit.structdecls; helpercode(unit); emitted...], "\n") * "\n"
     end
 end
 

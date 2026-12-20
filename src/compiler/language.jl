@@ -1,7 +1,7 @@
 # What differs between the output languages: all the syntax that WGSL and GLSL do not share. The
 # GLSL is the common subset of `#version 410 core` and `#version 300 es`.
 
-# ---- types and values: integers are unsigned, signed operations convert from and to `i32` ----
+# types and values: integers are unsigned, signed operations convert from and to `i32`
 
 typenames(::Emitter{WGSL}) = (bool = "bool", i32 = "i32", u32 = "u32", u64 = "vec2<u32>", f32 = "f32")
 typenames(::Emitter{GLSL}) = (bool = "bool", i32 = "int", u32 = "uint", u64 = "uvec2", f32 = "float")
@@ -24,10 +24,7 @@ structdecl(::Emitter{GLSL}, name, ::LLVM.StructType, fields) =
 zerovalue(E::Emitter{WGSL}, t::LLVM.LLVMType) = "$(typename(E, t))()"
 zerovalue(E::Emitter{GLSL}, t::Union{LLVM.StructType,LLVM.ArrayType}) =
     "$(typename(E, t))($(join((zerovalue(E, et) for et in elementtypes(t)), ", ")))"
-function zerovalue(E::Emitter{GLSL}, t::LLVM.LLVMType)
-    name, T = typename(E, t), typenames(E)
-    name == T.bool ? "false" : name == T.f32 ? "0.0f" : name == T.u64 ? "uvec2(0u, 0u)" : "0u"
-end
+zerovalue(E::Emitter{GLSL}, t::LLVM.LLVMType) = "$(typename(E, t))(0)"
 
 i32lit(::Emitter{WGSL}, x::Integer) = "$(x)i"
 i32lit(::Emitter{GLSL}, x::Integer) = "$x"
@@ -42,7 +39,7 @@ floatbits(::Emitter{GLSL}, e) = "floatBitsToUint($e)"
 bitsfloat(::Emitter{WGSL}, e) = "bitcast<f32>($e)"
 bitsfloat(::Emitter{GLSL}, e) = "uintBitsToFloat($e)"
 
-# ---- operations ----
+# operations
 
 """`yes` where `c`, `no` elsewhere, for scalars and 64-bit integers."""
 select(::Emitter{WGSL}, no, yes, c) = "select($no, $yes, $c)"
@@ -96,7 +93,7 @@ builtin(E::Emitter{GLSL}, ::Union{Val{:ldexp},Val{:frexp_fract},Val{:frexp_exp}}
 builtin(E::Emitter{GLSL}, ::Union{Val{:countOneBits},Val{:countLeadingZeros},Val{:countTrailingZeros},Val{:reverseBits}}, a) =
     unsupported(E, "counting and reversing the bits of integers are not supported in GLSL")
 
-# ---- statements ----
+# statements
 
 definition(::Emitter{WGSL}, name, t::LLVM.LLVMType, expr) = "let $name = $expr;"
 definition(E::Emitter{GLSL}, name, t::LLVM.LLVMType, expr) = "$(typename(E, t)) $name = $expr;"
@@ -107,7 +104,7 @@ stackdeclaration(E::Emitter{GLSL}, words) = declaration(E, "stk", "uint[$words]"
 loophead(::Emitter{WGSL}) = "loop {"
 loophead(::Emitter{GLSL}) = "for (;;) {"
 
-# ---- defined with the functions printed, not by the compiler ----
+# defined with the functions printed, not by the compiler
 
 """The statement that returns from the function."""
 function returnstatement end
