@@ -1,6 +1,7 @@
 @testmodule GLHarness begin
     using WebGPU, ModernGL, Test
     import GLFW
+    using Adapt: Adapt, adapt
 
     # a hidden 4.1 core context, current for every test item
     GLFW.WindowHint(GLFW.VISIBLE, false)
@@ -39,19 +40,43 @@
         checked(p, GL_LINK_STATUS, glGetProgramiv, glGetProgramInfoLog)
     end
 
-    "Bind a new texture of the texels `data` (or uninitialized) to `unit`."
-    function texture(unit, format, components, size, data, filter)
+    const RGBA32F = (GL_RGBA32F, GL_RGBA, GL_FLOAT)
+    const R32F = (GL_R32F, GL_RED, GL_FLOAT)
+    "Bind a new texture of the texels `data` (or uninitialized), of `format` as they are, to `unit`."
+    function texture(unit, (internalformat, components, type), size, data, filter)
         target = length(size) == 2 ? GL_TEXTURE_2D : GL_TEXTURE_3D
         glActiveTexture(GL_TEXTURE0 + unit)
         t = gen(glGenTextures)
         glBindTexture(target, t)
         teximage = length(size) == 2 ? glTexImage2D : glTexImage3D
-        teximage(target, 0, format, size..., 0, components, GL_FLOAT, data)
+        teximage(target, 0, internalformat, size..., 0, components, type, data)
         for (k, v) in ((GL_TEXTURE_MIN_FILTER, filter), (GL_TEXTURE_MAG_FILTER, filter), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE),
                        (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE))
             glTexParameteri(target, k, v)
         end
         t
+    end
+
+    """The device side of the arrays of some data: in textures, whose samplers are numbered after `used`."""
+    struct ToTextures
+        used::Int
+        arrays::Vector{Array}
+    end
+    function Adapt.adapt_storage(to::ToTextures, A::Array{T,N}) where {T,N}
+        push!(to.arrays, A)
+        WebGPU.TextureArray{T,N,to.used + length(to.arrays)}(size(A))
+    end
+    const integer_components = (GL_RED_INTEGER, GL_RG_INTEGER, GL_RGB_INTEGER, GL_RGBA_INTEGER)
+    arrayformat(::Type{Float32}, n) = ((GL_R32F, GL_RG32F, GL_RGB32F, GL_RGBA32F)[n], (GL_RED, GL_RG, GL_RGB, GL_RGBA)[n], GL_FLOAT)
+    arrayformat(::Type{Int32}, n) = ((GL_R32I, GL_RG32I, GL_RGB32I, GL_RGBA32I)[n], integer_components[n], GL_INT)
+    arrayformat(::Type{UInt32}, n) = ((GL_R32UI, GL_RG32UI, GL_RGB32UI, GL_RGBA32UI)[n], integer_components[n], GL_UNSIGNED_INT)
+    samplertype(::Type{Float32}) = "sampler2D"
+    samplertype(::Type{Int32}) = "isampler2D"
+    samplertype(::Type{UInt32}) = "usampler2D"
+    "Bind a new texture of the elements of `A`, the array behind a `WebGPU.TextureArray`, to `unit`."
+    function arraytexture(unit, A::Array{T}) where {T}
+        size = WebGPU.texturesize(WebGPU.TextureArray{T,ndims(A),unit}(Base.size(A)))
+        texture(unit, arrayformat(eltype(T), ncomponents(T)), size, copyto!(Array{T}(undef, size), A), GL_NEAREST)
     end
 
     uniformtype(::Float32) = "float"
@@ -70,18 +95,24 @@
         gl(fs, data, xs; textures = ()) -> NamedTuple
 
     The [`components`](@ref) of what the GLSL functions of `fs` return for each of `xs`, by name.
-    `textures[k]` is the array behind `jl_tk`.
+    `textures[k]` is the array behind `jl_tk`, which `data` has as a `WebGPU.Texture`; the arrays in
+    `data` are the next ones.
     """
     function gl(fs::NamedTuple, data, xs::Vector{X}; textures = ()) where {X}
+        to = ToTextures(length(textures), [])
+        data = adapt(to, data)
+        samplers = length(textures) + length(to.arrays)
         uniforms = WebGPU.uniforms(data)
         text = """
             $(join("uniform $(uniformtype(v)) $k;\n" for (k, v) in pairs(uniforms)))
             $(join("uniform highp sampler$(ndims(t))D jl_t$k;\n" for (k, t) in enumerate(textures)))
+            $(join("uniform highp $(samplertype(eltype(eltype(A)))) jl_t$(to.used + k);\n" for (k, A) in enumerate(to.arrays)))
             $(WebGPU.glsl(fs, typeof(data), X))
             """
-        texture(0, GL_RGBA32F, GL_RGBA, (length(xs), 1), components.(xs), GL_NEAREST)
-        foreach(((k, t),) -> texture(k, GL_R32F, GL_RED, size(t), t, GL_LINEAR), enumerate(textures))
-        out = texture(length(textures) + 1, GL_RGBA32F, GL_RGBA, (length(xs), 1), C_NULL, GL_NEAREST)
+        texture(0, RGBA32F, (length(xs), 1), components.(xs), GL_NEAREST)
+        foreach(((k, t),) -> texture(k, R32F, size(t), t, GL_LINEAR), enumerate(textures))
+        foreach(((k, A),) -> arraytexture(to.used + k, A), enumerate(to.arrays))
+        out = texture(samplers + 1, RGBA32F, (length(xs), 1), C_NULL, GL_NEAREST)
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0)
         glViewport(0, 0, length(xs), 1)
         results = map(keys(fs), values(fs)) do name, f
@@ -98,7 +129,7 @@
                 """)
             glUseProgram(p)
             foreach(((k, v),) -> setuniform(glGetUniformLocation(p, string(k)), v), pairs(uniforms))
-            foreach(k -> glUniform1i(glGetUniformLocation(p, "jl_t$k"), k), eachindex(textures))
+            foreach(k -> glUniform1i(glGetUniformLocation(p, "jl_t$k"), k), 1:samplers)
             glDrawArrays(GL_TRIANGLES, 0, 3)
             r = Vector{NTuple{4,Float32}}(undef, length(xs))
             glReadPixels(0, 0, length(xs), 1, GL_RGBA, GL_FLOAT, r)
@@ -242,6 +273,73 @@ end
     @test_throws "`texture2` is not supported in WGSL" WebGPU.wgsl(Tuple{typeof(x -> WebGPU.Texture{1,2}()(x, x)), A, A})
 end
 
+@testitem "GLSL: arrays" setup = [Harness, GLHarness] begin
+    using StaticArrays, Random
+    Random.seed!(1)
+    int(x) = unsafe_trunc(Int32, x)
+    # two Float32s hold any integer
+    high(v::Integer) = Float32(v >> 16)
+    low(v::Integer) = Float32(v & 0xffff)
+    high(v::Float32) = v
+    low(v::Float32) = -v
+    element(part, A, x) = map(part, Tuple(@inbounds A[map(int, x)...]))
+    function check_elements(A, Is)
+        xs = [Float32.(Tuple(I)) for I in vec(Is)]
+        check_gl(agree, (A, x) -> element(high, A, x), A, xs) && check_gl(agree, (A, x) -> element(low, A, x), A, xs)
+    end
+    @testset "$(typeof(A))" for A in (
+            rand(Float32, 7), rand(Int32, 5, 3), rand(UInt32, 4, 3, 2), rand(SVector{2,Float32}, 3, 2, 4, 2),
+            rand(SVector{3,Int32}, 4, 5), rand(SVector{4,UInt32}, 2, 3, 4), [(a = i / 8.0f0, b = -i / 3.0f0) for i in 1:9])
+        @test check_elements(A, CartesianIndices(A))
+        @test check_elements(A, 1:length(A))
+    end
+    # in a wrapper
+    A = PermutedDimsArray(rand(Float32, 4, 3, 2), (3, 1, 2))
+    @test check_elements(A, CartesianIndices(A))
+    # longer than a row of the texture
+    A = rand(Int32, 20_000, 2)
+    @test WebGPU.texturesize(WebGPU.TextureArray{Int32,2,1}(size(A))) == (16384, 3)
+    @test check_elements(A, [1, 2, 16383, 16384, 16385, 20_000, 20_001, 32768, 32769, 40_000])
+    @test check_elements(A, [CartesianIndex(i, j) for i in (1, 12768, 12769, 16384, 16385, 20_000) for j in 1:2])
+
+    # next to a texture and numbers
+    plane(x, y) = 1 + 2x - 3y
+    data(flat) = (offsets = Int32[3, 0, 2, 1], flat, scale = 10.0f0, colors = rand(Xoshiro(1), SVector{3,Float32}, 4, 2), column = Int32(2))
+    color(d, x) = @inbounds d.scale * d.colors[d.offsets[int(4x[1])] + Int32(1), d.column]
+    mixed(d, x) = SVector(d.flat(x...), color(d, x)...)
+    xs = [(i / 4, j / 8) .|> Float32 for i in 1:3 for j in 1:7]
+    g = gl((; mixed), data(WebGPU.Texture{1,2}()), xs; textures = ([Float32(plane((i - 0.5) / 8, (j - 0.5) / 4)) for i in 1:8, j in 1:4],)).mixed
+    c = map(x -> components(mixed(data(plane), x)), xs)
+    @test first.(g) ≈ first.(c) rtol = 1f-3
+    @test Base.tail.(g) == Base.tail.(c)
+
+    # loops
+    function lastbelow(A, x)
+        lo, hi = Int32(0), length(A) % Int32 + Int32(1)
+        while hi - lo > 1
+            mid = (lo + hi) >> 0x00000001
+            @inbounds A[mid] <= x ? (lo = mid) : (hi = mid)
+        end
+        Float32(lo)
+    end
+    function total(A, x)
+        for j in Int32(1):size(A, 2) % Int32, i in Int32(1):size(A, 1) % Int32
+            x += @inbounds A[i, j]
+        end
+        x
+    end
+    nodes = cumsum(rand(Float32, 100))
+    xs = [-1; nodes; nodes .+ 1f-3; 1000]
+    @test first.(gl((; lastbelow), nodes, xs).lastbelow) == searchsortedlast.(Ref(nodes), xs)
+    @test check_gl(agree, total, Float32[i + 10j for i in 1:4, j in 1:3], Float32[0, 1])
+
+    for T in (Float64, Bool, Tuple{}, NTuple{5,Float32}, Tuple{Float32,Int32}, SVector{2,Int64}, String)
+        @test_throws "must consist of 1 to 4 numbers, all Float32, Int32 or UInt32, got $T" WebGPU.TextureArray{T,1,1}((3,))
+    end
+    D = WebGPUDeviceArray{Float32,1}
+    @test_throws "`texel_Float32` is not supported in WGSL" WebGPU.wgsl(Tuple{typeof((A, x) -> @inbounds A[int(x)]), D, WebGPU.TextureArray{Float32,1,1}, D})
+end
+
 @testitem "GLSL is recompiled after a method it calls is redefined" begin
     @eval inner(x) = x + 1
     @eval first_(d, x) = inner(x)
@@ -282,6 +380,8 @@ end
     end
     @test occursin("must be isbits", message((_, x) -> x, Vector{Float32}))
     @test occursin("`heap_load` is not supported in GLSL", message((d, x) -> @inbounds(d[1]), WebGPUDeviceArray{Float32,1}))
+    unchecked = message((A, x) -> A[unsafe_trunc(Int32, x)], WebGPU.TextureArray{Float32,1,1})
+    @test occursin("checkbounds", unchecked) && occursin("glsl.jl", unchecked)
     let k = 2.0f0
         @test occursin("`f` captures values", message((_, x) -> k * x))
     end

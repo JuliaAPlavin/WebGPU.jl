@@ -52,6 +52,64 @@ end
 @inline (::Texture{K,2})(x::Float32, y::Float32) where {K} = texture2(UInt32(K), x, y)
 @inline (::Texture{K,3})(x::Float32, y::Float32, z::Float32) where {K} = texture3(UInt32(K), x, y, z)
 
+# component `c` of the texel (`x`, `y`)
+@intrinsic texel_Float32(k::UInt32, x::UInt32, y::UInt32, c::UInt32)::Float32 "memory(none) speculatable"
+@intrinsic texel_Int32(k::UInt32, x::UInt32, y::UInt32, c::UInt32)::UInt32 "memory(none) speculatable"
+@intrinsic texel_UInt32(k::UInt32, x::UInt32, y::UInt32, c::UInt32)::UInt32 "memory(none) speculatable"
+texel(inst, a) = component("texelFetch(jl_t$(constant(inst, 1)), ivec2($(a[2]), $(a[3])), 0)", constant(inst, 4), 4)
+Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:texel_Float32},Val{:texel_UInt32}}, a) = def!(E, inst, texel(inst, a))
+Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:texel_Int32}, a) = def!(E, inst, asuint(E, texel(inst, a)))
+
+"""
+    WebGPU.TextureArray{T,N,K}(dims)
+
+In the data of a [`glsl`](@ref) function, an array of size `dims` in the texture of the sampler
+`jl_tK`, numbered together with those of [`Texture`](@ref). It is indexed like any array, with
+`@inbounds`: GLSL cannot report the exception of a bounds check. Indices are Int32, or other
+integers that need no 64-bit arithmetic.
+
+An element is a texel, so `T` is 1 to 4 numbers, all Float32, Int32 or UInt32: a number, or a
+struct or tuple of them. The sampler is a `sampler2D`, `isampler2D` or `usampler2D` respectively,
+whatever `N` is. The texture has the size [`texturesize`](@ref) and one 32-bit channel per number,
+and holds the elements in column-major order, row after row.
+"""
+struct TextureArray{T,N,K} <: AbstractArray{T,N}
+    dims::NTuple{N,Int32}
+
+    function TextureArray{T,N,K}(dims) where {T,N,K}
+        Ps = isbitstype(T) ? last.(leaves(T)) : []
+        length(Ps) in 1:4 && allequal(Ps) && first(Ps) in (Float32, Int32, UInt32) || throw(ArgumentError(
+            "an element of an array in a texture must consist of 1 to 4 numbers, all Float32, Int32 or UInt32, got $T"))
+        new{T,N,K}(dims)
+    end
+end
+
+Base.size(a::TextureArray) = map(Int, a.dims)
+Base.IndexStyle(::Type{<:TextureArray}) = IndexLinear()
+
+# the largest that OpenGL 4.1 guarantees: the texture holds as many elements as possible
+const TEXTURE_WIDTH = 0x00004000
+
+"""The column and the row, from 0, of the texel that holds element `i` of an array."""
+@inline texelposition(i) = reverse(divrem((i - 1) % UInt32, TEXTURE_WIDTH))
+
+"""
+    WebGPU.texturesize(a::TextureArray) -> (width, height)
+
+The size of the texture that holds the elements of `a`.
+"""
+texturesize(a::TextureArray) = (Int(TEXTURE_WIDTH), cld(length(a), Int(TEXTURE_WIDTH)))
+
+@inline function Base.getindex(a::TextureArray{T,N,K}, i::Int) where {T,N,K}
+    @boundscheck checkbounds(a, i)
+    texelload(T, Val(K), texelposition(i)...)
+end
+
+"""The value of type `T` in the texel (`x`, `y`) of the sampler `jl_tK`."""
+@generated function texelload(::Type{T}, ::Val{K}, x::UInt32, y::UInt32) where {T,K}
+    construct(T, 0, (offset, P) -> :(reinterpret($P, $(Symbol(:texel_, P))($(UInt32(K)), x, y, $(UInt32(offset ÷ 4 + 1))))))
+end
+
 """Throw an `ArgumentError` unless the data of a GLSL function can be of type `D`."""
 function check_uniforms(@nospecialize(D::Type))
     isbitstype(D) || throw(ArgumentError("the data of a GLSL function must be isbits, got $D"))
@@ -137,9 +195,10 @@ text for `#version 410 core` and `#version 300 es`.
 
 - `X` and the result of each function consist of 1 to 4 Float32s: `float`, `vec2`, `vec3` or `vec4`.
 - The primitive fields of `D`, which are Float32, Int32, UInt32 or Bool, are read from the uniforms
-  `jl_u1`, `jl_u2`, ...: [`uniforms`](@ref) gives their values. A [`Texture`](@ref) in `D` reads a
-  sampler. The program declares the uniforms and the samplers before this text, and for
-  `#version 300 es` the default precision `highp` of `float`, `int` and its samplers.
+  `jl_u1`, `jl_u2`, ...: [`uniforms`](@ref) gives their values. A [`Texture`](@ref) or a
+  [`TextureArray`](@ref) in `D` reads a sampler. The program declares the uniforms and the
+  samplers before this text, and for `#version 300 es` the default precision `highp` of `float`,
+  `int` and its samplers.
 - The functions capture nothing. GLSL cannot report exceptions, so code that may throw one is
   an error, as is 64-bit integer arithmetic.
 
