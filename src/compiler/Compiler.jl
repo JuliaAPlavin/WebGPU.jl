@@ -1,12 +1,16 @@
-# The compiler: Julia -> LLVM IR (GPUCompiler) -> WGSL or GLSL. It adds the methods of `wgsl`,
-# `wgsl_info`, `kernel_info`, `result_eltype` and `glsl` (src/compiler.jl).
+# The compiler: a Julia method instance -> LLVM IR (GPUCompiler) -> the body of a WGSL or GLSL
+# function. What the function is for, the code that uses the compiler defines, for its language: its
+# device functions, by `@intrinsic`, and how they, `raise_error` and the return are printed, as
+# methods of `intrinsic!` and `returnstatement`.
 module Compiler
 
-using ..WebGPU: WebGPU
 using GPUCompiler: GPUCompiler, CompilerJob
 using GPUToolbox: GPUToolbox
 using LLVM: LLVM
 
+include("layout.jl")
+include("intrinsics.jl")
+include("math.jl")
 include("target.jl")
 include("passes.jl")
 include("emitter.jl")

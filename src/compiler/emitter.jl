@@ -120,24 +120,6 @@ intwidth(E::Emitter, ::LLVM.PointerType) = 32
 
 isint(t::LLVM.LLVMType, w) = t isa LLVM.IntegerType && LLVM.width(t) == w
 
-"""Size and alignment of the WGSL type of `t` (WGSL's memory layout rules)."""
-function wgsllayout(E::Emitter{WGSL}, t::LLVM.LLVMType)
-    if t isa LLVM.StructType
-        size, align = 0, 1
-        for el in LLVM.elements(t)
-            s, a = wgsllayout(E, el)
-            size = cld(size, a) * a + s
-            align = max(align, a)
-        end
-        return (cld(size, align) * align, align)
-    elseif t isa LLVM.ArrayType
-        s, a = wgsllayout(E, LLVM.element_type(t))
-        return (LLVM.array_length(t) * cld(s, a) * a, a)
-    end
-    n = typename(E, t) == typenames(E).u64 ? 8 : 4
-    return (n, n)
-end
-
 # ---- values ----
 
 u32lit(x::Integer) = "$(Int64(x % UInt32))u"

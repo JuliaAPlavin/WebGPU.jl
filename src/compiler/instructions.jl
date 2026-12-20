@@ -291,7 +291,7 @@ end
 
 # ---- stack memory: allocas in one array of words, `stk`, a pointer is a byte offset ----
 
-"""Check that pointer `v` points into the stack, as every pointer of a kernel must."""
+"""Check that pointer `v` points into the stack, as every pointer must."""
 function stackroot(E::Emitter, v::LLVM.Value, seen = Set{LLVM.Value}())
     v in seen && return
     push!(seen, v)

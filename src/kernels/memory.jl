@@ -5,31 +5,17 @@
 #   host's layout.
 # Values move field by field at the offsets of the host's layout, so padding is never touched.
 
-"""`(offset, type)` of the primitive fields of `T`, recursively, in layout order."""
-function leaves(@nospecialize(T::Type), offset::Int = 0)
-    Base.issingletontype(T) && return Tuple{Int,DataType}[]
-    isprimitivetype(T) && return [(offset, T)]
-    mapreduce(vcat, 1:fieldcount(T); init = Tuple{Int,DataType}[]) do k
-        leaves(fieldtype(T, k), offset + Int(fieldoffset(T, k)))
-    end
-end
+using .Compiler: Compiler, @intrinsic, Emitter, WGSL, def!, line!, leaves, construct, fieldpaths
 
-"""Expression constructing a `T` at byte `offset`, its primitive fields read by `prim(offset, P)`."""
-function construct(@nospecialize(T::Type), offset::Int, prim)
-    Base.issingletontype(T) && return T.instance
-    isprimitivetype(T) && return prim(offset, T)
-    fields = [construct(fieldtype(T, k), offset + Int(fieldoffset(T, k)), prim) for k in 1:fieldcount(T)]
-    T <: Tuple ? Expr(:call, tuple, fields...) : Expr(:new, T, fields...)
-end
+# the heap is memory LLVM cannot see (`inaccessiblemem`), so it never aliases the stack
+@intrinsic heap_load(word::UInt32)::UInt32 "memory(inaccessiblemem: read)"
+@intrinsic heap_store(word::UInt32, value::UInt32)::Nothing "memory(inaccessiblemem: write)"
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:heap_load}, a) = def!(E, inst, "heap[$(a[1])]")
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:heap_store}, a) = line!(E, "heap[$(a[1])] = $(a[2]);")
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:raise_error}, a) = line!(E, "heap[0] = 1u;")
 
-"""Expressions accessing the primitive fields of `v::T`, with their offsets and types."""
-function fieldpaths(@nospecialize(T::Type), v, offset::Int = 0)
-    Base.issingletontype(T) && return Tuple{Int,DataType,Any}[]
-    isprimitivetype(T) && return [(offset, T, v)]
-    mapreduce(vcat, 1:fieldcount(T); init = Tuple{Int,DataType,Any}[]) do k
-        fieldpaths(fieldtype(T, k), :(getfield($v, $k)), offset + Int(fieldoffset(T, k)))
-    end
-end
+@intrinsic arg_load(word::UInt32)::UInt32 "memory(none) speculatable"
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:arg_load}, a) = def!(E, inst, "args[$(a[1])]")
 
 # 4- and 8-byte primitives as words: an 8-byte one is its low word, then its high word
 word_expr(P, words) = length(words) == 1 ? :(reinterpret($P, $(words[1]))) :

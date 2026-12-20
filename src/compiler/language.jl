@@ -93,34 +93,17 @@ stackdeclaration(E::Emitter{WGSL}, words) = declaration(E, "stk", "array<u32, $w
 stackdeclaration(E::Emitter{GLSL}, words) = declaration(E, "stk", "uint[$words]")
 loophead(::Emitter{WGSL}) = "loop {"
 loophead(::Emitter{GLSL}) = "for (;;) {"
-returnstatement(::Emitter{WGSL}) = "return;"
-returnstatement(::Emitter{GLSL}) = "return y;"
 
-# ---- device intrinsics (src/device/intrinsics.jl), other than builtin functions ----
+# ---- defined with the functions printed, not by the compiler ----
 
+"""The statement that returns from the function."""
+function returnstatement end
+
+"""
+    intrinsic!(E, inst, ::Val{name}, args)
+
+Print `inst`, a call of the device function `name` that `@intrinsic` defines, other than the builtin
+ones; `args` are its arguments, as expressions. `raise_error` is a thrown exception.
+"""
 intrinsic!(E::Emitter, inst, ::Val{name}, a) where {name} =
     unsupported(E, "the device function `$name` is not supported in $(language(E))")
-
-intrinsic!(E::Emitter{WGSL}, inst, ::Val{:heap_load}, a) = def!(E, inst, "heap[$(a[1])]")
-intrinsic!(E::Emitter{WGSL}, inst, ::Val{:heap_store}, a) = line!(E, "heap[$(a[1])] = $(a[2]);")
-intrinsic!(E::Emitter{WGSL}, inst, ::Val{:raise_error}, a) = line!(E, "heap[0] = 1u;")
-intrinsic!(E::Emitter{WGSL}, inst, ::Val{:arg_load}, a) = def!(E, inst, "args[$(a[1])]")
-intrinsic!(E::Emitter{WGSL}, inst, ::Val{:global_id}, a) = def!(E, inst, "gid[$(a[1])]")
-intrinsic!(E::Emitter{WGSL}, inst, ::Val{:num_workgroups}, a) = def!(E, inst, "nwg[$(a[1])]")
-
-intrinsic!(E::Emitter{GLSL}, inst, ::Val{:raise_error}, a) =
-    unsupported(E, "the code may throw an exception, which GLSL cannot report")
-
-"""The integer that operand `k` of `inst`, always a constant, is."""
-constant(inst, k) = convert(Int, operands(inst)[k])
-"""The `k`-th of the `n` components of the variable `v`, a float or a vector."""
-component(v, k, n) = n == 1 ? v : "$v.$("xyzw"[k])"
-intrinsic!(E::Emitter{GLSL}, inst, ::Val{:argument}, a) = def!(E, inst, component("x", constant(inst, 1), constant(inst, 2)))
-intrinsic!(E::Emitter{GLSL}, inst, ::Val{:result}, a) = line!(E, "$(component("y", constant(inst, 1), constant(inst, 2))) = $(a[3]);")
-
-uniform(inst) = string(WebGPU.uniform_name(constant(inst, 1)))
-intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:uniform_Float32},Val{:uniform_UInt32}}, a) = def!(E, inst, uniform(inst))
-intrinsic!(E::Emitter{GLSL}, inst, ::Val{:uniform_Int32}, a) = def!(E, inst, asuint(E, uniform(inst)))
-intrinsic!(E::Emitter{GLSL}, inst, ::Val{:uniform_Bool}, a) = def!(E, inst, select(E, "0u", "1u", uniform(inst)))
-intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:texture2},Val{:texture3}}, a) =
-    def!(E, inst, "textureLod(jl_t$(constant(inst, 1)), vec$(length(a) - 1)($(join(a[2:end], ", "))), 0.0).r")

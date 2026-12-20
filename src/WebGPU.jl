@@ -5,14 +5,14 @@ using wgpu_native_jll: libwgpu_native
 
 export WebGPUArray, WebGPUDeviceArray
 
-include("device/intrinsics.jl")
-include("device/memory.jl")
-include("device/array.jl")
-include("device/kernel.jl")
-include("device/math.jl")
-include("device/glsl.jl")
-include("compiler.jl")
 include("compiler/Compiler.jl")
+
+include("kernels/memory.jl")
+include("kernels/array.jl")
+include("kernels/kernel.jl")
+include("kernels/wgsl.jl")
+
+include("glsl.jl")
 
 include("host/executor.jl")
 include("host/native.jl")

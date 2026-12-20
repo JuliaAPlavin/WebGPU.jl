@@ -1,3 +1,10 @@
+using .Compiler: Compiler, @intrinsic, Emitter, WGSL, def!
+
+@intrinsic global_id(dim::UInt32)::UInt32 "memory(none) speculatable"
+@intrinsic num_workgroups(dim::UInt32)::UInt32 "memory(none) speculatable"
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:global_id}, a) = def!(E, inst, "gid[$(a[1])]")
+Compiler.intrinsic!(E::Emitter{WGSL}, inst, ::Val{:num_workgroups}, a) = def!(E, inst, "nwg[$(a[1])]")
+
 """Invocations per workgroup: the shader's `@workgroup_size`."""
 const WORKGROUP_SIZE = 64
 

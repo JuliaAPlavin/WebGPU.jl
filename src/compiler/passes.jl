@@ -12,7 +12,7 @@ function prepare!(job::ShaderJob, mod::LLVM.Module, entry::LLVM.Function)
     name = LLVM.name(entry)
     run_passes!(mod, (LLVM.AlwaysInlinerPass(), LLVM.GlobalDCEPass()), ())
     continue_after_throws!(LLVM.functions(mod)[name])
-    # the other exceptions raise the flag and return
+    # the other exceptions raise the error and return
     GPUCompiler.lower_unreachable_control_flow!(job, mod)
     # structured control flow for the walk of `structure`: one return, loops in simplified
     # form, and StructurizeCFG's regions
@@ -25,7 +25,7 @@ end
 iscall(i, name) = i isa LLVM.CallInst && LLVM.called_operand(i) isa LLVM.Function && LLVM.name(LLVM.called_operand(i)) == name
 
 """
-A throw behind a two-way branch raises the error flag and the code carries on as if its check
+A throw behind a two-way branch raises the error and the code carries on as if its check
 had passed: a check in a loop is then no exit of the loop, which StructurizeCFG would turn into
 values carried out of the loop through every check.
 """

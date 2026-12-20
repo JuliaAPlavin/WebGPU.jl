@@ -1,6 +1,6 @@
-# Device intrinsics: calls of `_shader_*` functions, declared and never defined, that the compiler
-# prints as WGSL or GLSL. Their methods exist only in `method_table`, so host code reaching one raises a
-# MethodError instead of referring to a device symbol.
+# Device intrinsics: calls of `_shader_*` functions, declared and never defined, that `intrinsic!`
+# prints as WGSL or GLSL. Their methods exist only in `method_table`, so host code reaching one
+# raises a MethodError instead of referring to a device symbol.
 
 """The method table of device code: intrinsics and overrides of Base methods."""
 Base.Experimental.@MethodTable method_table
@@ -32,18 +32,13 @@ macro intrinsic(sig, attributes::String)
         """
     esc(quote
         function $name end
-        @device_override @inline $name($(args...)) =
+        Base.Experimental.@overlay $method_table @inline $name($(args...)) =
             Base.llvmcall(($ir, "entry"), $R, Tuple{$(argtypes...)}, $(argnames...))
     end)
 end
 
-# the heap is memory LLVM cannot see (`inaccessiblemem`), so it never aliases the stack
-@intrinsic heap_load(word::UInt32)::UInt32 "memory(inaccessiblemem: read)"
-@intrinsic heap_store(word::UInt32, value::UInt32)::Nothing "memory(inaccessiblemem: write)"
+# a thrown exception, after which the code carries on or returns; what it does is how it prints
 @intrinsic raise_error()::Nothing "memory(inaccessiblemem: write)"
-@intrinsic arg_load(word::UInt32)::UInt32 "memory(none) speculatable"
-@intrinsic global_id(dim::UInt32)::UInt32 "memory(none) speculatable"
-@intrinsic num_workgroups(dim::UInt32)::UInt32 "memory(none) speculatable"
 
 # builtin functions: in WGSL, `_shader_fn_<name>` prints as `<name>(...)`, `_shader_fn_<name>_<member>`
 # as `<name>(...).<member>`; in GLSL, as the counterpart of that

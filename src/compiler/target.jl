@@ -18,17 +18,17 @@ GPUCompiler.optimization_options(::ShaderTarget) = (; switch_to_lookup = false)
 GPUCompiler.runtime_module(::ShaderJob) = Runtime
 GPUCompiler.isintrinsic(::ShaderJob, fn::String) = startswith(fn, "_shader_")
 GPUCompiler.uses_exception_sites(::ShaderJob) = true
-GPUCompiler.method_tables(::ShaderJob) = (WebGPU.method_table, GPUToolbox.Overlays.float64_overrides,
+GPUCompiler.method_tables(::ShaderJob) = (method_table, GPUToolbox.Overlays.float64_overrides,
                                        GPUToolbox.Overlays.int128_overrides, GPUToolbox.Overlays.throw_overrides)
 
 module Runtime
-    import ...WebGPU
-    exception_site(::Int32) = WebGPU.raise_error()
-    report_oom(::Csize_t) = WebGPU.raise_error()
+    using ..Compiler: raise_error
+    exception_site(::Int32) = raise_error()
+    report_oom(::Csize_t) = raise_error()
 end
 
 # the exceptions of GPUToolbox's overrides are reported like any other
-Base.Experimental.@overlay WebGPU.method_table @noinline GPUToolbox.Overlays.device_throw(::Type{E}, ::Val) where {E} =
+Base.Experimental.@overlay method_table @noinline GPUToolbox.Overlays.device_throw(::Type{E}, ::Val) where {E} =
     throw(nothing)
 
 GPUCompiler.finish_ir!(job::ShaderJob, mod::LLVM.Module, entry::LLVM.Function) = prepare!(job, mod, entry)
