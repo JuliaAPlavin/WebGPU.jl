@@ -1,12 +1,12 @@
-# GLSL functions: the data in uniforms and samplers, the argument `x` and the result `y` as their
-# components.
+# GLSL functions: the data in uniforms and samplers, the arguments `x1`, `x2`, ... and the results
+# `y1`, `y2`, ... as their components.
 
 using GPUCompiler: GPUCompiler
 using .Compiler: Compiler, @intrinsic, Emitter, Unit, GLSL, def!, line!, unsupported, operands, asuint, select,
                  leaves, construct, fieldpaths, helpercode, emit_body, compile_llvm, device_return_type, constant_code
 
 # what ends the function, and a thrown exception
-Compiler.returnstatement(::Emitter{GLSL}) = "return y;"
+Compiler.returnstatement(::Emitter{GLSL}) = "return y1;"
 Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:raise_error}, a) =
     unsupported(E, "the code may throw an exception, which GLSL cannot report")
 
@@ -23,34 +23,45 @@ Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:uniform_Float32},Val{:u
 Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:uniform_Int32}, a) = def!(E, inst, asuint(E, uniform(inst)))
 Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:uniform_Bool}, a) = def!(E, inst, select(E, "0u", "1u", uniform(inst)))
 
-# component `k` of `n`
-@intrinsic argument(k::UInt32, n::UInt32)::Float32 "memory(none) speculatable"
-@intrinsic result(k::UInt32, n::UInt32, value::Float32)::Nothing "memory(inaccessiblemem: write)"
+# component `k` of the `n` of argument or result `j`
+@intrinsic argument_Float32(j::UInt32, k::UInt32, n::UInt32)::Float32 "memory(none) speculatable"
+@intrinsic argument_Int32(j::UInt32)::UInt32 "memory(none) speculatable"
+@intrinsic result(j::UInt32, k::UInt32, n::UInt32, value::Float32)::Nothing "memory(inaccessiblemem: write)"
 """The `k`-th of the `n` components of the variable `v`, a float or a vector."""
 component(v, k, n) = n == 1 ? v : "$v.$("xyzw"[k])"
-Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:argument}, a) = def!(E, inst, component("x", constant(inst, 1), constant(inst, 2)))
-Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:result}, a) = line!(E, "$(component("y", constant(inst, 1), constant(inst, 2))) = $(a[3]);")
+Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:argument_Float32}, a) =
+    def!(E, inst, component("x$(constant(inst, 1))", constant(inst, 2), constant(inst, 3)))
+Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:argument_Int32}, a) = def!(E, inst, asuint(E, "x$(constant(inst, 1))"))
+Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:result}, a) =
+    line!(E, "$(component("y$(constant(inst, 1))", constant(inst, 2), constant(inst, 3))) = $(a[4]);")
 
-@intrinsic texture2(k::UInt32, x::Float32, y::Float32)::Float32 "memory(none) speculatable"
-@intrinsic texture3(k::UInt32, x::Float32, y::Float32, z::Float32)::Float32 "memory(none) speculatable"
+# component `c` of the texture at (`x`, `y`) or (`x`, `y`, `z`)
+@intrinsic texture2(k::UInt32, x::Float32, y::Float32, c::UInt32)::Float32 "memory(none) speculatable"
+@intrinsic texture3(k::UInt32, x::Float32, y::Float32, z::Float32, c::UInt32)::Float32 "memory(none) speculatable"
 Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:texture2},Val{:texture3}}, a) =
-    def!(E, inst, "textureLod(jl_t$(constant(inst, 1)), vec$(length(a) - 1)($(join(a[2:end], ", "))), 0.0).r")
+    def!(E, inst, component("textureLod(jl_t$(constant(inst, 1)), vec$(length(a) - 2)($(join(a[2:end-1], ", "))), 0.0)", constant(inst, length(a)), 4))
 
 """
-    WebGPU.Texture{K,N}()
+    WebGPU.Texture{T,N,K}()
 
 In the data of a [`glsl`](@ref) function, the `N`-dimensional texture (2 or 3) of the sampler
 `jl_tK`, which the program declares and binds. Called with `N` normalized Float32 coordinates, it
-returns the red channel there, at level 0.
+returns the value there, at level 0: a `T`, which consists of 1 to 4 Float32s, the first channels.
 """
-struct Texture{K,N}
-    function Texture{K,N}() where {K,N}
+struct Texture{T,N,K}
+    function Texture{T,N,K}() where {T,N,K}
+        vectortype(T, "a value of a texture")
         N in (2, 3) || throw(ArgumentError("a texture has 2 or 3 dimensions, got $N"))
-        new{K,N}()
+        new{T,N,K}()
     end
 end
-@inline (::Texture{K,2})(x::Float32, y::Float32) where {K} = texture2(UInt32(K), x, y)
-@inline (::Texture{K,3})(x::Float32, y::Float32, z::Float32) where {K} = texture3(UInt32(K), x, y, z)
+@inline (::Texture{T,2,K})(x::Float32, y::Float32) where {T,K} = textureload(T, Val(K), x, y)
+@inline (::Texture{T,3,K})(x::Float32, y::Float32, z::Float32) where {T,K} = textureload(T, Val(K), x, y, z)
+
+"""The value of type `T` at the coordinates `xs` of the sampler `jl_tK`."""
+@generated function textureload(::Type{T}, ::Val{K}, xs::Float32...) where {T,K}
+    construct(T, 0, (offset, _) -> :($(Symbol(:texture, length(xs)))($(UInt32(K)), xs..., $(UInt32(offset ÷ 4 + 1)))))
+end
 
 # component `c` of the texel (`x`, `y`) of layer `z`
 @intrinsic texel_Float32(k::UInt32, x::UInt32, y::UInt32, z::UInt32, c::UInt32)::Float32 "memory(none) speculatable"
@@ -149,22 +160,29 @@ end
     construct(D, 0, prim)
 end
 
-"""The argument of type `X`, from its components."""
-@generated function argumentload(::Type{X}) where {X}
-    n = UInt32(length(leaves(X)))
-    construct(X, 0, (offset, _) -> :(argument($(UInt32(offset ÷ 4 + 1)), $n)))
+"""The arguments of the types in the tuple type `Xs`, from their components."""
+@generated function argumentsload(::Type{Xs}) where {Xs}
+    arguments = map(enumerate(fieldtypes(Xs))) do (j, X)
+        n = UInt32(length(leaves(X)))
+        construct(X, 0, (offset, P) -> P === Int32 ? :(reinterpret(Int32, argument_Int32($(UInt32(j))))) :
+            :(argument_Float32($(UInt32(j)), $(UInt32(offset ÷ 4 + 1)), $n)))
+    end
+    :(($(arguments...),))
 end
 
-"""Store the components of the result `y`."""
-@generated function resultstore(y)
-    paths = fieldpaths(y, :y)
-    stores = [:(result($(UInt32(k)), $(UInt32(length(paths))), $x)) for (k, (_, _, x)) in enumerate(paths)]
+"""The types of the results in a returned `T`: the elements of a tuple, or `T` itself."""
+resulttypes(@nospecialize(T::Type)) = isbitstype(T) && T <: Tuple{Any,Vararg} ? fieldtypes(T) : (T,)
+
+"""Store the components of the results in the returned `y`."""
+@generated function resultsstore(y)
+    numbers = [(j, k, length(leaves(R))) for (j, R) in enumerate(resulttypes(y)) for k in eachindex(leaves(R))]
+    stores = map((jkn, (_, _, x)) -> :(result($(UInt32.(jkn)...), $x)), numbers, fieldpaths(y, :y))
     :($(stores...); nothing)
 end
 
-"""The body of a GLSL function: `f` of the data and the argument."""
-function glsl_entry(f, ::Type{D}, ::Type{X}) where {D,X}
-    resultstore(f(uniformload(D), argumentload(X)))
+"""The body of a GLSL function: `f` of the data and the arguments."""
+function glsl_entry(f, ::Type{D}, ::Type{Xs}) where {D,Xs}
+    resultsstore(f(uniformload(D), argumentsload(Xs)...))
     return
 end
 
@@ -176,34 +194,43 @@ function vectortype(@nospecialize(T::Type), what)
     ("float", "vec2", "vec3", "vec4")[n]
 end
 
-"""The method instance compiled into the GLSL function that computes `f(data::D, x::X)`."""
-glsl_source(@nospecialize(F), @nospecialize(D), @nospecialize(X), world) =
-    GPUCompiler.methodinstance(typeof(glsl_entry), Tuple{F, Type{D}, Type{X}}, world)
+"""The GLSL type of an argument of type `X`."""
+argumenttype(@nospecialize(X::Type)) =
+    X === Int32 ? "int" : vectortype(X, "an argument of GLSL functions, if not an Int32,")
 
-"""GLSL functions named `names` that compute `f(data::D, x::X)` for the functions `f` of types `Fs`."""
-function glsl_functions(names, Fs, @nospecialize(D::Type), @nospecialize(X::Type), world::UInt)
+"""The method instance compiled into the GLSL function that computes `f(data::D, xs::Xs...)`."""
+glsl_source(@nospecialize(F), @nospecialize(D), @nospecialize(Xs), world) =
+    GPUCompiler.methodinstance(typeof(glsl_entry), Tuple{F, Type{D}, Type{Xs}}, world)
+
+"""GLSL functions named `names` that compute `f(data::D, xs::Xs...)` for the functions `f` of types `Fs`."""
+function glsl_functions(names, Fs, @nospecialize(D::Type), @nospecialize(Xs::Type{<:Tuple}), world::UInt)
     check_uniforms(D)
-    argument = vectortype(X, "the argument of GLSL functions")
+    arguments = ["$(argumenttype(X)) x$j" for (j, X) in enumerate(fieldtypes(Xs))]
     GPUCompiler.JuliaContext() do _
         unit = Unit{GLSL}()
         emitted = map(names, Fs) do name, F
             Base.issingletontype(F) || throw(ArgumentError("`$name` captures values, which a GLSL function cannot: pass them in the data"))
-            result = vectortype(device_return_type(F, Tuple{D, X}, world), "the result of the GLSL function `$name`")
-            _, entry = compile_llvm(glsl_source(F, D, X, world), world)
+            R = device_return_type(F, Tuple{D, fieldtypes(Xs)...}, world)
+            returned, others... = map(T -> vectortype(T, "a result of the GLSL function `$name`"), resulttypes(R))
+            outs = ["out $T y$(k + 1)" for (k, T) in enumerate(others)]
+            _, entry = compile_llvm(glsl_source(F, D, Xs, world), world)
             body, _ = emit_body(unit, entry)
-            "$result $name($argument x) {\n  $result y;\n$body}"
+            "$returned $name($(join([arguments; outs], ", "))) {\n  $returned y1;\n$body}"
         end
         join([unit.structdecls; helpercode(unit); collect(String, emitted)], "\n") * "\n"
     end
 end
 
 """
-    WebGPU.glsl(fs::NamedTuple, D::Type, X::Type) -> String
+    WebGPU.glsl(fs::NamedTuple, D::Type, Xs::Type...) -> String
 
-GLSL functions with the names of `fs`, where `name(x)` computes `fs.name(data::D, x::X)`: the same
-text for `#version 410 core` and `#version 300 es`.
+GLSL functions with the names of `fs`, where `name(x1, x2, ...)` computes
+`fs.name(data::D, x1::X1, x2::X2, ...)`: the same text for `#version 410 core` and `#version 300 es`.
 
-- `X` and the result of each function consist of 1 to 4 Float32s: `float`, `vec2`, `vec3` or `vec4`.
+- An argument or a result consists of 1 to 4 Float32s: `float`, `vec2`, `vec3` or `vec4`. An
+  argument may also be an Int32: `int`.
+- A returned tuple is several results, one per element; anything else is one. The GLSL function
+  returns the first and gives the others in `out` parameters: `vec4 name(vec3 x1, out float y2)`.
 - The primitive fields of `D`, which are Float32, Int32, UInt32 or Bool, are read from the uniforms
   `jl_u1`, `jl_u2`, ...: [`uniforms`](@ref) gives their values. A [`Texture`](@ref) or a
   [`TextureArray`](@ref) in `D` reads a sampler. The program declares the uniforms and the
@@ -217,14 +244,14 @@ after a method it calls is redefined.
 """
 function glsl end
 
-function glsl_generator(world::UInt, source, self, fs, D, X)
+function glsl_generator(world::UInt, source, self, fs, D, Xs)
     @nospecialize
     names, Fs = fieldnames(fs), fieldtypes(fs)
-    D, X = D.parameters[1], X.parameters[1]
-    constant_code(world, source, :glsl, (:fs, :D, :X), glsl_functions(names, Fs, D, X, world),
-                  (glsl_source(F, D, X, world) for F in Fs)...)
+    D, Xs = D.parameters[1], Tuple{(X.parameters[1] for X in Xs)...}
+    constant_code(world, source, :glsl, (:fs, :D, :Xs), glsl_functions(names, Fs, D, Xs, world),
+                  (glsl_source(F, D, Xs, world) for F in Fs)...)
 end
-@eval function glsl(fs::NamedTuple, D::Type, X::Type)
+@eval function glsl(fs::NamedTuple, D::Type, Xs::Type...)
     $(Expr(:meta, :generated_only))
     $(Expr(:meta, :generated, glsl_generator))
 end
