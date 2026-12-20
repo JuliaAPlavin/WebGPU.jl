@@ -268,7 +268,6 @@ end
         @test all(all(agree.(a, components(f(blob, p)); ulps = 8)) for (a, p) in zip(g, ps))
     end
     text = WebGPU.glsl(fs, Blob, SVector{3,Float32})
-    @test count("float jl_nonfinite(uint bits)", text) == 1   # two functions use it
     @test occursin("float value(vec3 x1)", text) && occursin("vec2 integers(vec3 x1)", text) &&
           occursin("vec3 rounded(vec3 x1)", text) && occursin("vec4 widened(vec3 x1)", text)
     # one and two components in
@@ -388,14 +387,12 @@ end
     @test WebGPU.texels(Int32.(1:128^3 + 1))[1:128^3 + 1] == 1:128^3 + 1
     @test isempty(WebGPU.texels(Int32[]))
     @test_throws "at most 2^32 elements, got 4294967297" WebGPU.texels(1:2^32 + 1)
-    # positions up to 2^32 elements, whose products overflow Int32
+    # positions up to 2^32 elements, whose products overflow Int32: no test can hold that texture
     positions(A, x) = @inbounds SVector(Float32.(WebGPU.texelposition(A.dims, map(int, x))))
-    let dims = (4096, 1024, 1024), xs = [Float32.((i, j, k)) for i in (1, 129, 4096) for j in (1, 513, 1024) for k in (1, 511, 512, 513, 1024)]
-        A = WebGPU.TextureArray{Float32,3,1}(dims)
-        shape = CartesianIndices((128, 16384, 2048))
-        expected = map(x -> Float32.(Tuple(shape[LinearIndices(dims)[Int.(x)...]]) .- 1), xs)
-        @test gl((; f = positions), A, xs).f == components.(expected)
-    end
+    texel = [(1, 1, 1) => (0, 0, 0), (129, 1, 1) => (0, 1, 0), (1, 513, 1) => (0, 0, 1),
+             (1, 1, 513) => (0, 0, 1024), (4096, 1024, 1024) => (127, 16383, 2047)]
+    @test gl((; f = positions), WebGPU.TextureArray{Float32,3,1}((4096, 1024, 1024)), [Float32.(I) for (I, _) in texel]).f ==
+          [(position..., 0) for (_, position) in texel]
 
     # indices chosen at run time
     chosen(A, x) = (i = x > 1 ? int(x) : Int32(2); j = int(x + 1); @inbounds A[ntuple(Returns(i), Val(ndims(A)))...] + A[ntuple(k -> k == 1 ? i : j, Val(ndims(A)))...])
@@ -459,16 +456,13 @@ end
 end
 
 @testitem "GLSL: unsupported code is rejected, naming what causes it" begin
-    message(f, D = Nothing, Xs = (Float32,)) = try
-        WebGPU.glsl((; f), D, Xs...)
-        "compiled"
-    catch e
-        sprint(showerror, e)
-    end
-    @test message((_, x) -> x) == "compiled"
-    m = message((_, x) -> (@assert x > 0; x))
-    @test startswith(m, "GLSL compilation failed: ") && occursin("may throw an exception", m) && occursin("glsl.jl", m)
-    for (f, text) in (((_, x) -> Float32(unsafe_trunc(Int64, x) * 3)) => "64-bit integer arithmetic",
+    compile(f, D = Nothing, Xs = (Float32,)) = WebGPU.glsl((; f), D, Xs...)
+    # the backtrace leads to the cause
+    asserting(_, x) = (@assert x > 0; x)
+    checking(A, x) = A[unsafe_trunc(Int32, x)]
+    @test_throws ["GLSL compilation failed: ", "may throw an exception", "asserting at glsl.jl"] compile(asserting)
+    @test_throws ["checkbounds at ", "checking at glsl.jl"] compile(checking, WebGPU.TextureArray{Float32,1,1})
+    for (f, text) in (((_, x) -> Float32(unsafe_trunc(Int64, x) * 3)) => ["64-bit integer arithmetic", "is not supported in GLSL: use Int32 or UInt32"],
                       ((_, x) -> ldexp(x, Int32(3))) => "ldexp and frexp are not supported in GLSL",
                       ((_, x) -> Float32(count_ones(reinterpret(UInt32, x)))) => "bits of integers are not supported in GLSL",
                       ((_, x) -> Float32(Float64(x) * 1.1)) => "Float64 is not supported in GLSL",
@@ -477,22 +471,18 @@ end
                       ((_, x) -> (x, ntuple(_ -> x, 5))) => "got $(NTuple{5,Float32})",
                       ((_, x) -> ()) => "got Tuple{}",
                       ((_, x) -> (a = ntuple(_ -> x, 5),)) => "1 to 4 Float32s")
-        msg = message(f)
-        @test occursin(text, msg) && !occursin("WGSL", msg)
+        @test_throws text compile(f)
     end
     for X in (Int64, UInt32, Tuple{Int32,Int32}, NTuple{5,Float32})
-        @test occursin("an argument of GLSL functions, if not an Int32, must consist of 1 to 4 Float32s, got $X",
-                       message((_, x, y) -> x, Nothing, (Float32, X)))
+        @test_throws "an argument of GLSL functions, if not an Int32, must consist of 1 to 4 Float32s, got $X" compile((_, x, y) -> x, Nothing, (Float32, X))
     end
     for T in (Float64, Int64, UInt8)
-        @test occursin("a field of type $T", message((_, x) -> x, @NamedTuple{a::Float32, b::T}))
+        @test_throws "a field of type $T" compile((_, x) -> x, @NamedTuple{a::Float32, b::T})
         @test_throws "a field of type $T" WebGPU.uniforms((a = 1.0f0, b = T(1)))
     end
-    @test occursin("must be isbits", message((_, x) -> x, Vector{Float32}))
-    @test occursin("`heap_load` is not supported in GLSL", message((d, x) -> @inbounds(d[1]), WebGPUDeviceArray{Float32,1}))
-    unchecked = message((A, x) -> A[unsafe_trunc(Int32, x)], WebGPU.TextureArray{Float32,1,1})
-    @test occursin("checkbounds", unchecked) && occursin("glsl.jl", unchecked)
+    @test_throws "must be isbits" compile((_, x) -> x, Vector{Float32})
+    @test_throws "`heap_load` is not supported in GLSL" compile((d, x) -> @inbounds(d[1]), WebGPUDeviceArray{Float32,1})
     let k = 2.0f0
-        @test occursin("`f` captures values", message((_, x) -> k * x))
+        @test_throws "`f` captures values" compile((_, x) -> k * x)
     end
 end

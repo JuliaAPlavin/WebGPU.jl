@@ -11,28 +11,22 @@ end
 @testitem "unsupported constructs are rejected, naming what causes them" begin
     using StaticArrays
     A = WebGPUDeviceArray{Float32,1}
-    message(f, args = (A,)) = try
-        WebGPU.wgsl(Tuple{typeof(f), A, args...})
-        "compiled"
-    catch e
-        sprint(showerror, e)
-    end
+    compile(f, args = (A,)) = WebGPU.wgsl(Tuple{typeof(f), A, args...})
     # Float64 is never demoted; the backtrace leads to the cause
-    m = message(x -> Float32(Float64(x) * 1.1))
-    @test occursin("Float64 is not supported", m) && occursin("errors.jl", m)
-    @test occursin("Float64 is not supported", message(x -> Float32(sin(Float64(x)))))
-    @test occursin("Float16 is not supported", message(x -> Float32(Float16(x) * Float16(2))))
-    @test occursin("128-bit integers", message(x -> Float32(widemul(unsafe_trunc(Int64, x), unsafe_trunc(Int64, -x)) >> 64)))
+    @test_throws ["Float64 is not supported", "errors.jl"] compile(x -> Float32(Float64(x) * 1.1))
+    @test_throws "Float64 is not supported" compile(x -> Float32(sin(Float64(x))))
+    @test_throws "Float16 is not supported" compile(x -> Float32(Float16(x) * Float16(2)))
+    @test_throws "128-bit integers" compile(x -> Float32(widemul(unsafe_trunc(Int64, x), unsafe_trunc(Int64, -x)) >> 64))
     # Base functions that read lookup tables in host memory
-    @test occursin("a pointer into host memory", message(x -> Float32(ndigits(unsafe_trunc(Int64, x)))))
-    @test occursin("Float64 is not supported", message(x -> Float32(isqrt(unsafe_trunc(Int64, x)))))
+    @test_throws "a pointer into host memory" compile(x -> Float32(ndigits(unsafe_trunc(Int64, x))))
+    @test_throws "Float64 is not supported" compile(x -> Float32(isqrt(unsafe_trunc(Int64, x))))
     fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2)
-    @test occursin("could not be inlined", message(x -> Float32(fib(unsafe_trunc(Int32, x)))))
-    @test occursin("a pointer into host memory", message(x -> unsafe_load(Ptr{Float32}(UInt(16)))))
+    @test_throws "could not be inlined" compile(x -> Float32(fib(unsafe_trunc(Int32, x))))
+    @test_throws "a pointer into host memory" compile(x -> unsafe_load(Ptr{Float32}(UInt(16))))
     # messages built at run time, and objects that stay on the heap, which GPUCompiler rejects
-    @test occursin("unsupported allocation", message(x -> (@assert x < 5 "x = $x is too big"; x)))
+    @test_throws "unsupported allocation" compile(x -> (@assert x < 5 "x = $x is too big"; x))
     pick(x, i) = (m = MVector{4,Float32}(x, 2x, 3x, 4x); m[i] += 1; m[mod1(i + 1, 4)] * m[i])
-    @test occursin("gpu_malloc", message(pick, (A, WebGPUDeviceArray{Int32,1})))
+    @test_throws "gpu_malloc" compile(pick, (A, WebGPUDeviceArray{Int32,1}))
 end
 
 @testitem "unsupported argument and element types" begin
