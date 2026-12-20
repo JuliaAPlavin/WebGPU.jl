@@ -51,16 +51,15 @@ or(::Emitter{WGSL}) = "|"
 or(::Emitter{GLSL}) = "||"
 
 # the comparison `op` of floats, true for NaNs. WGSL compilers may assume that there are none, so
-# they are tested separately; in GLSL, the opposite comparison is false for them.
+# they are tested separately; in GLSL, the opposite comparison, if there is one, is false for them.
 function unordered(E::Emitter{WGSL}, op, a, b)
     nan, compared = anynan(E, a, b), "($(ex(E, a)) $op $(ex(E, b)))"
     nan == "false" ? compared : "(($nan) || $compared)"
 end
 function unordered(E::Emitter{GLSL}, op, a, b)
-    a, b = ex(E, a), ex(E, b)
-    op == "==" && return "!($a < $b || $a > $b)"
+    op == "==" && return "($(anynan(E, a, b)) || $(ex(E, a)) == $(ex(E, b)))"
     opposite = Dict("!=" => "==", "<" => ">=", "<=" => ">", ">" => "<=", ">=" => "<")[op]
-    "!($a $opposite $b)"
+    "!($(ex(E, a)) $opposite $(ex(E, b)))"
 end
 
 # 64-bit integers

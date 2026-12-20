@@ -147,8 +147,8 @@ function emit!(E::Emitter, inst::LLVM.FCmpInst)
     op = p in (P.LLVMRealOEQ, P.LLVMRealUEQ) ? "==" : p in (P.LLVMRealONE, P.LLVMRealUNE) ? "!=" :
          p in (P.LLVMRealOLT, P.LLVMRealULT) ? "<" : p in (P.LLVMRealOLE, P.LLVMRealULE) ? "<=" :
          p in (P.LLVMRealOGT, P.LLVMRealUGT) ? ">" : ">="
-    # `!=` is true for NaNs
-    p == P.LLVMRealONE && return def!(E, inst, "($a < $b || $a > $b)")
+    # `!=` is true for NaNs, and some compilers rewrite `a < b || a > b` to it
+    p == P.LLVMRealONE && return def!(E, inst, "(!($(anynan(E, av, bv))) && $a != $b)")
     p in (P.LLVMRealOEQ, P.LLVMRealOLT, P.LLVMRealOLE, P.LLVMRealOGT, P.LLVMRealOGE) &&
         return def!(E, inst, "($a $op $b)")
     p == P.LLVMRealORD && return def!(E, inst, "!($(anynan(E, av, bv)))")

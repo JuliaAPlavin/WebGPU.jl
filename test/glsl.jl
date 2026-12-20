@@ -184,6 +184,7 @@ end
              (x, y) -> Float32(normal(x)), (x, y) -> ccall("llvm.round.f32", llvmcall, Float32, (Float32,), x),
              (x, y) -> sign(x), (x, y) -> clamp(x, -1.0f0, 2.0f0), (x, y) -> sum(modf(x)), (x, y) -> modf(x)[1],
              (x, y) -> sum(Float32.((x < y, x == y, x != y, !(x < y), isnan(x / y), isfinite(x / y))) .* (1, 2, 4, 8, 16, 32)),
+             (x, y) -> Float32(!isfinite(x / y)),
              (x, y) -> ifelse((x > 0) & (y > 0) | (x < -1) ⊻ (y < 1), x, y),
              (x, y) -> ifelse(x > 0, Inf32, -Inf32) == y ? x : y,
              # integers of up to 32 bits; divisors that are neither 0 nor -1 throw nothing
