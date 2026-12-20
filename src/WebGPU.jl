@@ -4,6 +4,7 @@ using Adapt: Adapt
 using wgpu_native_jll: libwgpu_native
 
 export WebGPUArray, WebGPUDeviceArray
+public glsl, uniforms, check_uniforms, argumenttype, result_eltype, Texture, TextureArray, texels, leaves
 
 include("compiler/Compiler.jl")
 
