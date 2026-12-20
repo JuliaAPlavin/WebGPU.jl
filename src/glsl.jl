@@ -44,17 +44,21 @@ Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:texture2},Val{:texture3
 """
     WebGPU.Texture{T,N,K}()
 
-In the data of a [`glsl`](@ref) function, the `N`-dimensional texture (2 or 3) of the sampler
+In the data of a [`glsl`](@ref) function, the `N`-dimensional texture (1 to 3) of the sampler
 `jl_tK`, which the program declares and binds. Called with `N` normalized Float32 coordinates, it
 returns the value there, at level 0: a `T`, which consists of 1 to 4 Float32s, the first channels.
+
+The sampler is a `sampler2D` or a `sampler3D`. WebGL has no 1-D textures: for `N = 1` it is a
+`sampler2D` too, of a texture one texel high.
 """
 struct Texture{T,N,K}
     function Texture{T,N,K}() where {T,N,K}
         vectortype(T, "a value of a texture")
-        N in (2, 3) || throw(ArgumentError("a texture has 2 or 3 dimensions, got $N"))
+        N in 1:3 || throw(ArgumentError("a texture has 1 to 3 dimensions, got $N"))
         new{T,N,K}()
     end
 end
+@inline (::Texture{T,1,K})(x::Float32) where {T,K} = textureload(T, Val(K), x, 0.5f0)
 @inline (::Texture{T,2,K})(x::Float32, y::Float32) where {T,K} = textureload(T, Val(K), x, y)
 @inline (::Texture{T,3,K})(x::Float32, y::Float32, z::Float32) where {T,K} = textureload(T, Val(K), x, y, z)
 

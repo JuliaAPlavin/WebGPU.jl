@@ -330,7 +330,15 @@ end
         @test stack(first, g) ≈ stack(x -> expected(plane(x[1], x[2])), xs) rtol = 1f-3
         @test stack(last, g) ≈ stack(x -> expected(volume(x...)), xs) rtol = 1f-3
     end
-    @test_throws "2 or 3 dimensions, got 1" WebGPU.Texture{Float32,1,1}()
+    # one dimension: a texture one texel high
+    ramp(x) = 3x - 1
+    line = WebGPU.Texture{SVector{2,Float32},1,1}()
+    us = Float32.(0:1/64:1)
+    g = gl((; sampled = (t, x) -> t(x)), line, us; textures = ([SVector{2,Float32}(v, -2v) for v in texels(ramp, (8,)), _ in 1:1],)).sampled
+    @test stack(g) ≈ stack(x -> (v = ramp(clamp(x, 1 / 16, 15 / 16)); (v, -2v, 0, 0)), us) rtol = 1f-3
+    for N in (0, 4)
+        @test_throws "1 to 3 dimensions, got $N" WebGPU.Texture{Float32,N,1}()
+    end
     for T in (Int32, Float64, Tuple{}, NTuple{5,Float32}, Vector{Float32})
         @test_throws "a value of a texture must consist of 1 to 4 Float32s, got $T" WebGPU.Texture{T,2,1}()
     end
