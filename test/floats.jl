@@ -54,6 +54,8 @@ end
     @test gpu(unordered, UInt32, xs, ys) == map(unordered, xs, ys)
     class = (x, y) -> UInt32(isnan(x) + 2isinf(x) + 4isfinite(x) + 8issubnormal(x) + 16signbit(x))
     @test gpu(class, UInt32, xs, ys) == map(class, xs, ys)
+    # a computed NaN: LLVM makes the test of the bits an ordered comparison
+    @test gpu((x, y) -> UInt32(isfinite(x / y)), UInt32, Float32[0, 1, 1], Float32[0, 0, 2]) == [0, 0, 1]
 end
 
 @testitem "Float32 remainders: WGSL's %" setup = [Harness] begin

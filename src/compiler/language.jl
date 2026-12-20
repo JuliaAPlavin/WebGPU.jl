@@ -53,10 +53,6 @@ and(::Emitter{GLSL}) = "&&"
 or(::Emitter{WGSL}) = "|"
 or(::Emitter{GLSL}) = "||"
 
-# floats that differ and are not NaN; WGSL compilers may assume that there are no NaNs
-ordereddiffer(::Emitter{WGSL}, a, b) = "($a != $b)"
-ordereddiffer(::Emitter{GLSL}, a, b) = "($a < $b || $a > $b)"
-
 # 64-bit integers
 equal64(::Emitter{WGSL}, a, b) = "all($a == $b)"
 equal64(::Emitter{GLSL}, a, b) = "($a == $b)"

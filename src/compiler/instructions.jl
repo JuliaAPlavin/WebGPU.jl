@@ -148,7 +148,8 @@ function emit!(E::Emitter, inst::LLVM.FCmpInst)
     op = p in (P.LLVMRealOEQ, P.LLVMRealUEQ) ? "==" : p in (P.LLVMRealONE, P.LLVMRealUNE) ? "!=" :
          p in (P.LLVMRealOLT, P.LLVMRealULT) ? "<" : p in (P.LLVMRealOLE, P.LLVMRealULE) ? "<=" :
          p in (P.LLVMRealOGT, P.LLVMRealUGT) ? ">" : ">="
-    p == P.LLVMRealONE && return def!(E, inst, ordereddiffer(E, a, b))
+    # `!=` is true for NaNs
+    p == P.LLVMRealONE && return def!(E, inst, "($a < $b || $a > $b)")
     p in (P.LLVMRealOEQ, P.LLVMRealOLT, P.LLVMRealOLE, P.LLVMRealOGT, P.LLVMRealOGE) &&
         return def!(E, inst, "($a $op $b)")
     nans = String[]
