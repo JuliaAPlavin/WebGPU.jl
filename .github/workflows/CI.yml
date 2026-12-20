@@ -10,6 +10,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      GALLIVM_PERF: nopt   # Mesa's optimized code computes wrong powers on processors with AVX-512
     strategy:
       fail-fast: false
       matrix:
