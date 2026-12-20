@@ -16,10 +16,13 @@ jobs:
         version: ['min', '1']
     steps:
       - uses: actions/checkout@v7
-      # the runner has no GPU: Mesa's software Vulkan driver (lavapipe) is the adapter
-      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      # the runner has no GPU: Mesa's software Vulkan driver (lavapipe) is the adapter, and its
+      # software OpenGL, in a virtual display, runs the GLSL
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb libgl1-mesa-dri libgl1
       - uses: julia-actions/setup-julia@v3
         with:
           version: ${{ matrix.version }}
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-runtest@v1
+        with:
+          prefix: xvfb-run -a
