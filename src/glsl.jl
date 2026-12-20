@@ -70,8 +70,8 @@ integers that need no 64-bit arithmetic.
 
 An element is a texel, so `T` is 1 to 4 numbers, all Float32, Int32 or UInt32: a number, or a
 struct or tuple of them. The sampler is a `sampler2D`, `isampler2D` or `usampler2D` respectively,
-whatever `N` is. The texture has the size [`texturesize`](@ref) and one 32-bit channel per number,
-and holds the elements in column-major order, row after row.
+whatever `N` is. The texture has one 32-bit channel per number and the contents [`texels`](@ref): the
+elements in column-major order fill squares of 128×128 texels, one after another, each row after row.
 """
 struct TextureArray{T,N,K} <: AbstractArray{T,N}
     dims::NTuple{N,Int32}
@@ -87,18 +87,35 @@ end
 Base.size(a::TextureArray) = map(Int, a.dims)
 Base.IndexStyle(::Type{<:TextureArray}) = IndexLinear()
 
-# the largest that OpenGL 4.1 guarantees: the texture holds as many elements as possible
-const TEXTURE_WIDTH = 0x00004000
+# The side of a square of texels, and the number of squares side by side: together the width 16384,
+# the largest that OpenGL 4.1 guarantees. Neighboring elements are close in both directions, which
+# GPUs read faster than long rows.
+const SQUARE = 0x00000080
 
 """The column and the row, from 0, of the texel that holds element `i` of an array."""
-@inline texelposition(i) = reverse(divrem((i - 1) % UInt32, TEXTURE_WIDTH))
+@inline function texelposition(i)
+    square, j = divrem((i - 1) % UInt32, SQUARE^2)
+    row, column = divrem(j, SQUARE)
+    squarerow, squarecolumn = divrem(square, SQUARE)
+    (SQUARE * squarecolumn + column, SQUARE * squarerow + row)
+end
 
 """
-    WebGPU.texturesize(a::TextureArray) -> (width, height)
+    WebGPU.texels(A::AbstractArray) -> Matrix
 
-The size of the texture that holds the elements of `a`.
+The texels of the texture that holds the elements of `A` for a [`TextureArray`](@ref), as OpenGL
+takes them: its size is that of the texture. Texels after the last element are undefined.
 """
-texturesize(a::TextureArray) = (Int(TEXTURE_WIDTH), cld(length(a), Int(TEXTURE_WIDTH)))
+function texels(A::AbstractArray{T}) where {T}
+    squares = cld(length(A), SQUARE^2)
+    texture = Matrix{T}(undef, SQUARE .* (min(squares, SQUARE), cld(squares, SQUARE)))
+    # consecutive elements in a row of a square are so in memory
+    for i in 1:Int(SQUARE):length(A)
+        x, y = texelposition(i)
+        copyto!(texture, LinearIndices(texture)[x + 1, y + 1], A, i, min(SQUARE, length(A) - i + 1))
+    end
+    texture
+end
 
 @inline function Base.getindex(a::TextureArray{T,N,K}, i::Int) where {T,N,K}
     @boundscheck checkbounds(a, i)

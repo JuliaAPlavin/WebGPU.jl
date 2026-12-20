@@ -75,8 +75,8 @@
     samplertype(::Type{UInt32}) = "usampler2D"
     "Bind a new texture of the elements of `A`, the array behind a `WebGPU.TextureArray`, to `unit`."
     function arraytexture(unit, A::Array{T}) where {T}
-        size = WebGPU.texturesize(WebGPU.TextureArray{T,ndims(A),unit}(Base.size(A)))
-        texture(unit, arrayformat(eltype(T), ncomponents(T)), size, copyto!(Array{T}(undef, size), A), GL_NEAREST)
+        texels = WebGPU.texels(A)
+        texture(unit, arrayformat(eltype(T), ncomponents(T)), size(texels), texels, GL_NEAREST)
     end
 
     uniformtype(::Float32) = "float"
@@ -303,11 +303,26 @@ end
     # in a wrapper
     A = PermutedDimsArray(rand(Float32, 4, 3, 2), (3, 1, 2))
     @test check_elements(A, CartesianIndices(A))
-    # longer than a row of the texture
+    # around the edges of the squares of texels, and of the rows of 128 squares; Float32 arguments
+    # hold an index in two parts
+    at(part, A, (block, offset)) = part(@inbounds A[int(block) * Int32(16384) + int(offset)])
+    ends(A, x) = (at(high, A, x), at(low, A, x))
+    for (n, size) in (3 => (128, 128), 16384 => (128, 128), 16385 => (256, 128), 40_000 => (384, 128),
+                      128^3 => (16384, 128), 128^3 + 1 => (16384, 256), 2 * 128^3 + 20_000 => (16384, 384))
+        long = rand(Int32, n)
+        @test Base.size(@inferred WebGPU.texels(long)) == size
+        near = [k * 16384 + d for k in (0, 1, 2, 127, 128, 129, 255, 256, 257) for d in (-128, -127, -1, 0, 1, 2, 127, 128, 129, 130, 8192)]
+        Is = filter(in(eachindex(long)), [near; rand(1:n, 1000); n])
+        @test check_gl(agree, ends, long, [Float32.(fldmod(i, 16384)) for i in Is])
+    end
     A = rand(Int32, 20_000, 2)
-    @test WebGPU.texturesize(WebGPU.TextureArray{Int32,2,1}(size(A))) == (16384, 3)
-    @test check_elements(A, [1, 2, 16383, 16384, 16385, 20_000, 20_001, 32768, 32769, 40_000])
     @test check_elements(A, [CartesianIndex(i, j) for i in (1, 12768, 12769, 16384, 16385, 20_000) for j in 1:2])
+    # the texture itself
+    texels = WebGPU.texels(Int32.(1:40_000))
+    @test texels[[1, 2, 128], 1] == [1, 2, 128] && texels[[1, 128], 2] == [129, 256] && texels[128, 128] == 16384
+    @test texels[129, 1] == 16385 && texels[257, 1] == 32769
+    @test WebGPU.texels(Int32.(1:128^3 + 1))[1, 129] == 128^3 + 1
+    @test isempty(WebGPU.texels(Int32[]))
 
     # next to a texture and numbers
     plane(x, y) = 1 + 2x - 3y
