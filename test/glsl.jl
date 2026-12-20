@@ -182,6 +182,13 @@ end
     for f in exact
         @test check_gl(agree, (_, x) -> f(x...), nothing, xs)
     end
+    # comparisons and their negations, of NaNs and infinities too: from memory, and computed
+    special = Float32[NaN, Inf, -Inf, 0, 1, -1]
+    for op in (<, <=, >, >=, ==, !=), computed in (identity, x -> x / x)
+        compared(_, (x, y)) = (x = computed(x); (Float32(op(x, y)), Float32(!op(x, y)), op(x, y) ? x : 7.0f0, op(y, 0.5f0) ? 1.0f0 : 2.0f0))
+        pairs = vec(tuple.(special, permutedims(special)))
+        @test isequal(gl((; compared), nothing, pairs).compared, map(x -> compared(nothing, x), pairs))
+    end
     math = [(x, y) -> x / y, (x, y) -> sqrt(abs(x)), (x, y) -> exp(x / 100), (x, y) -> exp2(x / 100), (x, y) -> log(abs(x) + 1),
             (x, y) -> log2(abs(x) + 1), (x, y) -> (abs(x) + 1)^(y / 1000), (x, y) -> muladd(x, y, 1.0f0), (x, y) -> fma(x, y, 1.0f0),
             hypot, (x, y) -> deg2rad(x), (x, y) -> x^3]
@@ -248,7 +255,7 @@ end
         @test all(all(agree.(a, components(f(blob, p)); ulps = 8)) for (a, p) in zip(g, ps))
     end
     text = WebGPU.glsl(fs, Blob, SVector{3,Float32})
-    @test count("bool jl_isnan(float x)", text) == 1
+    @test count("float jl_nonfinite(uint bits)", text) == 1   # two functions use it
     @test occursin("float value(vec3 x)", text) && occursin("vec2 integers(vec3 x)", text) &&
           occursin("vec3 rounded(vec3 x)", text) && occursin("vec4 widened(vec3 x)", text)
     # one and two components in

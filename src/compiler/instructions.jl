@@ -135,8 +135,7 @@ function emit!(E::Emitter, inst::FloatBinary)
 end
 emit!(E::Emitter, inst::LLVM.FNegInst) = (typename(E, LLVM.value_type(inst)); def!(E, inst, "(-$(ex(E, operands(inst)[1])))"))
 
-# Ordered comparisons are the language's. Unordered ones are true for NaNs, which compilers may assume
-# away, so their NaN-ness is tested on the bits.
+# Ordered comparisons are the language's, unordered ones are also true for NaNs.
 function emit!(E::Emitter, inst::LLVM.FCmpInst)
     av, bv = operands(inst)
     typename(E, LLVM.value_type(av))
@@ -152,15 +151,15 @@ function emit!(E::Emitter, inst::LLVM.FCmpInst)
     p == P.LLVMRealONE && return def!(E, inst, "($a < $b || $a > $b)")
     p in (P.LLVMRealOEQ, P.LLVMRealOLT, P.LLVMRealOLE, P.LLVMRealOGT, P.LLVMRealOGE) &&
         return def!(E, inst, "($a $op $b)")
-    nans = String[]
-    for (v, e) in ((av, a), (bv, b))
-        v isa LLVM.ConstantFP && !isnan(LLVM.API.LLVMConstRealGetDouble(v, Ref{LLVM.API.LLVMBool}())) && continue
-        push!(nans, helper!(E, :jl_isnan, e))
-    end
-    anynan = isempty(nans) ? "false" : join(nans, " || ")
-    p == P.LLVMRealORD && return def!(E, inst, "!($anynan)")
-    p == P.LLVMRealUNO && return def!(E, inst, "($anynan)")
-    def!(E, inst, isempty(nans) ? "($a $op $b)" : "(($anynan) || ($a $op $b))")
+    p == P.LLVMRealORD && return def!(E, inst, "!($(anynan(E, av, bv)))")
+    p == P.LLVMRealUNO && return def!(E, inst, "($(anynan(E, av, bv)))")
+    def!(E, inst, unordered(E, op, av, bv))
+end
+
+"""Whether one of `values` is NaN, tested on the bits."""
+function anynan(E::Emitter, values...)
+    tested = filter(v -> !(v isa LLVM.ConstantFP) || isnan(LLVM.API.LLVMConstRealGetDouble(v, Ref{LLVM.API.LLVMBool}())), values)
+    isempty(tested) ? "false" : join((helper!(E, :jl_isnan, ex(E, v)) for v in tested), " || ")
 end
 
 # ---- conversions ----
