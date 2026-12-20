@@ -4,6 +4,7 @@
 # methods of `intrinsic!` and `returnstatement`.
 module Compiler
 
+using FlexiMaps: flatmap
 using GPUCompiler: GPUCompiler, CompilerJob
 using GPUToolbox: GPUToolbox
 using LLVM: LLVM

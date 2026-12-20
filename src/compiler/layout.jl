@@ -4,7 +4,7 @@
 function leaves(@nospecialize(T::Type), offset::Int = 0)
     Base.issingletontype(T) && return Tuple{Int,DataType}[]
     isprimitivetype(T) && return [(offset, T)]
-    mapreduce(vcat, 1:fieldcount(T); init = Tuple{Int,DataType}[]) do k
+    flatmap(1:fieldcount(T)) do k
         leaves(fieldtype(T, k), offset + Int(fieldoffset(T, k)))
     end
 end
@@ -21,7 +21,7 @@ end
 function fieldpaths(@nospecialize(T::Type), v, offset::Int = 0)
     Base.issingletontype(T) && return Tuple{Int,DataType,Any}[]
     isprimitivetype(T) && return [(offset, T, v)]
-    mapreduce(vcat, 1:fieldcount(T); init = Tuple{Int,DataType,Any}[]) do k
+    flatmap(1:fieldcount(T)) do k
         fieldpaths(fieldtype(T, k), :(getfield($v, $k)), offset + Int(fieldoffset(T, k)))
     end
 end
