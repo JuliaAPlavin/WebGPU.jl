@@ -52,11 +52,11 @@ end
 @inline (::Texture{K,2})(x::Float32, y::Float32) where {K} = texture2(UInt32(K), x, y)
 @inline (::Texture{K,3})(x::Float32, y::Float32, z::Float32) where {K} = texture3(UInt32(K), x, y, z)
 
-# component `c` of the texel (`x`, `y`)
-@intrinsic texel_Float32(k::UInt32, x::UInt32, y::UInt32, c::UInt32)::Float32 "memory(none) speculatable"
-@intrinsic texel_Int32(k::UInt32, x::UInt32, y::UInt32, c::UInt32)::UInt32 "memory(none) speculatable"
-@intrinsic texel_UInt32(k::UInt32, x::UInt32, y::UInt32, c::UInt32)::UInt32 "memory(none) speculatable"
-texel(inst, a) = component("texelFetch(jl_t$(constant(inst, 1)), ivec2($(a[2]), $(a[3])), 0)", constant(inst, 4), 4)
+# component `c` of the texel (`x`, `y`) of layer `z`
+@intrinsic texel_Float32(k::UInt32, x::UInt32, y::UInt32, z::UInt32, c::UInt32)::Float32 "memory(none) speculatable"
+@intrinsic texel_Int32(k::UInt32, x::UInt32, y::UInt32, z::UInt32, c::UInt32)::UInt32 "memory(none) speculatable"
+@intrinsic texel_UInt32(k::UInt32, x::UInt32, y::UInt32, z::UInt32, c::UInt32)::UInt32 "memory(none) speculatable"
+texel(inst, a) = component("texelFetch(jl_t$(constant(inst, 1)), ivec3($(join(a[2:4], ", "))), 0)", constant(inst, 5), 4)
 Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Union{Val{:texel_Float32},Val{:texel_UInt32}}, a) = def!(E, inst, texel(inst, a))
 Compiler.intrinsic!(E::Emitter{GLSL}, inst, ::Val{:texel_Int32}, a) = def!(E, inst, asuint(E, texel(inst, a)))
 
@@ -69,9 +69,9 @@ In the data of a [`glsl`](@ref) function, an array of size `dims` in the texture
 integers that need no 64-bit arithmetic.
 
 An element is a texel, so `T` is 1 to 4 numbers, all Float32, Int32 or UInt32: a number, or a
-struct or tuple of them. The sampler is a `sampler2D`, `isampler2D` or `usampler2D` respectively,
-whatever `N` is. The texture has one 32-bit channel per number and the contents [`texels`](@ref): the
-elements in column-major order fill squares of 128×128 texels, one after another, each row after row.
+struct or tuple of them. The sampler is a `sampler2DArray`, `isampler2DArray` or `usampler2DArray`
+respectively, whatever `N` is. The texture has one 32-bit channel per number and the contents
+[`texels`](@ref): the elements in column-major order fill the rows of 128 texels, 16384 rows a layer.
 """
 struct TextureArray{T,N,K} <: AbstractArray{T,N}
     dims::NTuple{N,Int32}
@@ -87,34 +87,27 @@ end
 Base.size(a::TextureArray) = map(Int, a.dims)
 Base.IndexStyle(::Type{<:TextureArray}) = IndexLinear()
 
-# The side of a square of texels, and the number of squares side by side: together the width 16384,
-# the largest that OpenGL 4.1 guarantees. Neighboring elements are close in both directions, which
-# GPUs read faster than long rows.
-const SQUARE = 0x00000080
+# The size of a layer, in texels. The height and 2048 layers are the largest that OpenGL 4.1 guarantees:
+# together 2^32 elements, as many as 32 bits count. Short rows keep neighboring elements close in both
+# directions, which GPUs read faster than long rows.
+const WIDTH, HEIGHT = 0x00000080, 0x00004000
 
-"""The column and the row, from 0, of the texel that holds element `i` of an array."""
+"""The column, the row and the layer, from 0, of the texel that holds element `i` of an array."""
 @inline function texelposition(i)
-    square, j = divrem(i % UInt32 - 0x00000001, SQUARE^2)
-    row, column = divrem(j, SQUARE)
-    squarerow, squarecolumn = divrem(square, SQUARE)
-    (SQUARE * squarecolumn + column, SQUARE * squarerow + row)
+    j = i % UInt32 - 0x00000001
+    (j % WIDTH, j ÷ WIDTH % HEIGHT, j ÷ (WIDTH * HEIGHT))
 end
 
 """
-    WebGPU.texels(A::AbstractArray) -> Matrix
+    WebGPU.texels(A::AbstractArray) -> Array{eltype(A),3}
 
 The texels of the texture that holds the elements of `A` for a [`TextureArray`](@ref), as OpenGL
 takes them: its size is that of the texture. Texels after the last element are undefined.
 """
 function texels(A::AbstractArray{T}) where {T}
-    squares = cld(length(A), SQUARE^2)
-    texture = Matrix{T}(undef, SQUARE .* (min(squares, SQUARE), cld(squares, SQUARE)))
-    # consecutive elements in a row of a square are so in memory
-    for i in 1:Int(SQUARE):length(A)
-        x, y = texelposition(i)
-        copyto!(texture, LinearIndices(texture)[x + 1, y + 1], A, i, min(SQUARE, length(A) - i + 1))
-    end
-    texture
+    length(A) <= 2^32 || throw(ArgumentError("an array in a texture has at most 2^32 elements, got $(length(A))"))
+    rows = cld(length(A), WIDTH)
+    copyto!(Array{T}(undef, WIDTH, min(rows, HEIGHT), cld(rows, HEIGHT)), A)
 end
 
 @inline function Base.getindex(a::TextureArray{T,N,K}, i::Int) where {T,N,K}
@@ -122,9 +115,9 @@ end
     texelload(T, Val(K), texelposition(i)...)
 end
 
-"""The value of type `T` in the texel (`x`, `y`) of the sampler `jl_tK`."""
-@generated function texelload(::Type{T}, ::Val{K}, x::UInt32, y::UInt32) where {T,K}
-    construct(T, 0, (offset, P) -> :(reinterpret($P, $(Symbol(:texel_, P))($(UInt32(K)), x, y, $(UInt32(offset ÷ 4 + 1))))))
+"""The value of type `T` in the texel (`x`, `y`) of layer `z` of the sampler `jl_tK`."""
+@generated function texelload(::Type{T}, ::Val{K}, x::UInt32, y::UInt32, z::UInt32) where {T,K}
+    construct(T, 0, (offset, P) -> :(reinterpret($P, $(Symbol(:texel_, P))($(UInt32(K)), x, y, z, $(UInt32(offset ÷ 4 + 1))))))
 end
 
 """Throw an `ArgumentError` unless the data of a GLSL function can be of type `D`."""

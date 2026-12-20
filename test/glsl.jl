@@ -43,8 +43,7 @@
     const RGBA32F = (GL_RGBA32F, GL_RGBA, GL_FLOAT)
     const R32F = (GL_R32F, GL_RED, GL_FLOAT)
     "Bind a new texture of the texels `data` (or uninitialized), of `format` as they are, to `unit`."
-    function texture(unit, (internalformat, components, type), size, data, filter)
-        target = length(size) == 2 ? GL_TEXTURE_2D : GL_TEXTURE_3D
+    function texture(unit, (internalformat, components, type), size, data, filter; target = length(size) == 2 ? GL_TEXTURE_2D : GL_TEXTURE_3D)
         glActiveTexture(GL_TEXTURE0 + unit)
         t = gen(glGenTextures)
         glBindTexture(target, t)
@@ -70,13 +69,13 @@
     arrayformat(::Type{Float32}, n) = ((GL_R32F, GL_RG32F, GL_RGB32F, GL_RGBA32F)[n], (GL_RED, GL_RG, GL_RGB, GL_RGBA)[n], GL_FLOAT)
     arrayformat(::Type{Int32}, n) = ((GL_R32I, GL_RG32I, GL_RGB32I, GL_RGBA32I)[n], integer_components[n], GL_INT)
     arrayformat(::Type{UInt32}, n) = ((GL_R32UI, GL_RG32UI, GL_RGB32UI, GL_RGBA32UI)[n], integer_components[n], GL_UNSIGNED_INT)
-    samplertype(::Type{Float32}) = "sampler2D"
-    samplertype(::Type{Int32}) = "isampler2D"
-    samplertype(::Type{UInt32}) = "usampler2D"
+    samplertype(::Type{Float32}) = "sampler2DArray"
+    samplertype(::Type{Int32}) = "isampler2DArray"
+    samplertype(::Type{UInt32}) = "usampler2DArray"
     "Bind a new texture of the elements of `A`, the array behind a `WebGPU.TextureArray`, to `unit`."
     function arraytexture(unit, A::Array{T}) where {T}
         texels = WebGPU.texels(A)
-        texture(unit, arrayformat(eltype(T), ncomponents(T)), size(texels), texels, GL_NEAREST)
+        texture(unit, arrayformat(eltype(T), ncomponents(T)), size(texels), texels, GL_NEAREST; target = GL_TEXTURE_2D_ARRAY)
     end
 
     uniformtype(::Float32) = "float"
@@ -303,12 +302,11 @@ end
     # in a wrapper
     A = PermutedDimsArray(rand(Float32, 4, 3, 2), (3, 1, 2))
     @test check_elements(A, CartesianIndices(A))
-    # around the edges of the squares of texels, and of the rows of 128 squares; Float32 arguments
-    # hold an index in two parts
+    # around the edges of the rows and of the layers; Float32 arguments hold an index in two parts
     at(part, A, (block, offset)) = part(@inbounds A[int(block) * Int32(16384) + int(offset)])
     ends(A, x) = (at(high, A, x), at(low, A, x))
-    for (n, size) in (3 => (128, 128), 16384 => (128, 128), 16385 => (256, 128), 40_000 => (384, 128),
-                      128^3 => (16384, 128), 128^3 + 1 => (16384, 256), 2 * 128^3 + 20_000 => (16384, 384))
+    for (n, size) in (3 => (128, 1, 1), 128 => (128, 1, 1), 129 => (128, 2, 1), 40_000 => (128, 313, 1),
+                      128^3 => (128, 16384, 1), 128^3 + 1 => (128, 16384, 2), 2 * 128^3 + 20_000 => (128, 16384, 3))
         long = rand(Int32, n)
         @test Base.size(@inferred WebGPU.texels(long)) == size
         near = [k * 16384 + d for k in (0, 1, 2, 127, 128, 129, 255, 256, 257) for d in (-128, -127, -1, 0, 1, 2, 127, 128, 129, 130, 8192)]
@@ -318,11 +316,17 @@ end
     A = rand(Int32, 20_000, 2)
     @test check_elements(A, [CartesianIndex(i, j) for i in (1, 12768, 12769, 16384, 16385, 20_000) for j in 1:2])
     # the texture itself
-    texels = WebGPU.texels(Int32.(1:40_000))
-    @test texels[[1, 2, 128], 1] == [1, 2, 128] && texels[[1, 128], 2] == [129, 256] && texels[128, 128] == 16384
-    @test texels[129, 1] == 16385 && texels[257, 1] == 32769
-    @test WebGPU.texels(Int32.(1:128^3 + 1))[1, 129] == 128^3 + 1
+    @test WebGPU.texels(Int32.(1:128^3 + 1))[1:128^3 + 1] == 1:128^3 + 1
     @test isempty(WebGPU.texels(Int32[]))
+    @test_throws "at most 2^32 elements, got 4294967297" WebGPU.texels(1:2^32 + 1)
+    # positions up to 2^32 elements, whose products overflow Int32
+    positions(A, x) = @inbounds Float32.(WebGPU.texelposition(LinearIndices(A)[int(x[1]), int(x[2]), int(x[3])]))
+    let dims = (4096, 1024, 1024), xs = [Float32.((i, j, k)) for i in (1, 129, 4096) for j in (1, 513, 1024) for k in (1, 511, 512, 513, 1024)]
+        A = WebGPU.TextureArray{Float32,3,1}(dims)
+        shape = CartesianIndices((128, 16384, 2048))
+        expected = map(x -> Float32.(Tuple(shape[LinearIndices(dims)[Int.(x)...]]) .- 1), xs)
+        @test gl((; f = positions), A, xs).f == components.(expected)
+    end
 
     # one index for arrays of different dimensions, as LLVM narrows its arithmetic only if it can everywhere
     lookup(d, x) = @inbounds (b = d.table[int(x)]; l = d.level[b]; d.cells[l + Int32(1), l + Int32(1), int(x), b])
