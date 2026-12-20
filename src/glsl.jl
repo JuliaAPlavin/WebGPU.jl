@@ -107,9 +107,13 @@ Base.IndexStyle(::Type{<:TextureArray}) = IndexLinear()
 # directions, which GPUs read faster than long rows.
 const WIDTH, HEIGHT = 0x00000080, 0x00004000
 
-"""The column, the row and the layer, from 0, of the texel that holds element `i` of an array."""
-@inline function texelposition(i)
-    j = i % UInt32 - 0x00000001
+"""
+The column, the row and the layer, from 0, of the texel that holds the element `I` of an array of
+size `dims`: one linear index, or an index for each dimension.
+"""
+@inline function texelposition(dims, I)
+    # in 32 bits from the start: GLSL has no 64-bit integers
+    j = foldr(((i, n), rest) -> i % UInt32 - 0x00000001 + n % UInt32 * rest, map(tuple, I, dims); init = 0x00000000)
     (j % WIDTH, j ÷ WIDTH % HEIGHT, j ÷ (WIDTH * HEIGHT))
 end
 
@@ -125,9 +129,9 @@ function texels(A::AbstractArray{T}) where {T}
     copyto!(Array{T}(undef, WIDTH, min(rows, HEIGHT), cld(rows, HEIGHT)), A)
 end
 
-@inline function Base.getindex(a::TextureArray{T,N,K}, i::Int) where {T,N,K}
-    @boundscheck checkbounds(a, i)
-    texelload(T, Val(K), texelposition(i)...)
+@inline function Base.getindex(a::TextureArray{T,N,K}, I::Integer...) where {T,N,K}
+    @boundscheck checkbounds(a, I...)
+    texelload(T, Val(K), texelposition(a.dims, I)...)
 end
 
 """The value of type `T` in the texel (`x`, `y`) of layer `z` of the sampler `jl_tK`."""

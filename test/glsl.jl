@@ -389,7 +389,7 @@ end
     @test isempty(WebGPU.texels(Int32[]))
     @test_throws "at most 2^32 elements, got 4294967297" WebGPU.texels(1:2^32 + 1)
     # positions up to 2^32 elements, whose products overflow Int32
-    positions(A, x) = @inbounds SVector(Float32.(WebGPU.texelposition(LinearIndices(A)[int(x[1]), int(x[2]), int(x[3])])))
+    positions(A, x) = @inbounds SVector(Float32.(WebGPU.texelposition(A.dims, map(int, x))))
     let dims = (4096, 1024, 1024), xs = [Float32.((i, j, k)) for i in (1, 129, 4096) for j in (1, 513, 1024) for k in (1, 511, 512, 513, 1024)]
         A = WebGPU.TextureArray{Float32,3,1}(dims)
         shape = CartesianIndices((128, 16384, 2048))
@@ -397,7 +397,12 @@ end
         @test gl((; f = positions), A, xs).f == components.(expected)
     end
 
-    # one index for arrays of different dimensions, as LLVM narrows its arithmetic only if it can everywhere
+    # indices chosen at run time
+    chosen(A, x) = (i = x > 1 ? int(x) : Int32(2); j = int(x + 1); @inbounds A[ntuple(Returns(i), Val(ndims(A)))...] + A[ntuple(k -> k == 1 ? i : j, Val(ndims(A)))...])
+    @testset for N in 1:4
+        @test check_gl(agree, chosen, rand(Float32, ntuple(Returns(4), N)), Float32.(1:3))
+    end
+    # one index for arrays of different dimensions
     lookup(d, x) = @inbounds (b = d.table[int(x)]; l = d.level[b]; d.cells[l + Int32(1), l + Int32(1), int(x), b])
     @test check_gl(agree, lookup, (table = rand(Int32(1):Int32(6), 5), level = rand(Int32(0):Int32(2), 6), cells = rand(Float32, 3, 4, 5, 6)), Float32.(1:5))
 
