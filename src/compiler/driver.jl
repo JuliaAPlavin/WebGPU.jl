@@ -1,4 +1,4 @@
-# What the rest of the package calls.
+# Compiling a function: its statements, its return type, and constants made from it.
 
 """The statements of `fn`, in the text of `unit`, and the state of their printing."""
 function emit_body(unit::Unit, fn::LLVM.Function)

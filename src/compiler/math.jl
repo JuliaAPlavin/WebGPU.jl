@@ -1,6 +1,6 @@
-# Base's Float32 math on the device: WGSL's builtin where WGSL has one, with the builtin's
-# accuracy and its results outside its domain (no DomainErrors). Where WGSL has none and Base
-# computes in Float64 or reads lookup tables, the plain formula in builtins. WGSL compilers may
+# Base's Float32 math on the device: the builtin of WGSL and GLSL where they have one, with its
+# accuracy and its results outside its domain (no DomainErrors). Where they have none and Base
+# computes in Float64 or reads lookup tables, the plain formula in builtins. Shader compilers may
 # assume that there are no infinities and NaNs, so the tests for them are on the bits.
 
 for f in (:sin, :cos, :tan, :asin, :acos, :atan, :sinh, :cosh, :tanh, :asinh, :acosh, :atanh,

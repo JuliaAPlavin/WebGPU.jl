@@ -10,6 +10,9 @@ mapped is compiled to a WGSL compute shader (Julia → LLVM IR by GPUCompiler �
 The same code runs on both: data moves with [Adapt.jl](https://github.com/JuliaGPU/Adapt.jl), as
 on the other GPU back-ends, and only the creation of the device differs.
 
+It also compiles Julia functions to [GLSL](#julia-functions-in-glsl-shaders), for the shaders of
+OpenGL and WebGL programs.
+
 See [SynchrayDemo.jl](https://github.com/aplavin/SynchrayDemo.jl) for an real example that uses WebGPU.jl.
 
 ## Example
@@ -73,6 +76,39 @@ document.body.textContent = await run(1000n);
 `Config(import_libraries = ["webgpu"])` makes the `JSExecutor`'s calls imports of the module,
 which `js/webgpu.mjs` provides. Every export that uses a device waits for the GPU, so it is
 called through `WebAssembly.promising` (JSPI): the browser needs WebGPU and JSPI support.
+
+## Julia functions in GLSL shaders
+
+`WebGPU.glsl` gives the text of GLSL functions, for `#version 410 core` (OpenGL) and
+`#version 300 es` (WebGL 2):
+
+```julia
+using WebGPU, StaticArrays, LinearAlgebra
+
+ripples((; center, k), p) = cos(k * norm(p - center))
+data = (center = SVector(0.3f0, 0.1f0), k = 20f0)
+
+text = WebGPU.glsl((; ripples), typeof(data), SVector{2,Float32})   # float ripples(vec2 x1) { … }
+WebGPU.uniforms(data)                                               # (jl_u1 = 0.3f0, jl_u2 = 0.1f0, jl_u3 = 20.0f0)
+```
+
+The text goes into a shader of your program, which declares the uniforms and calls the function:
+
+```julia
+fragment_shader = """
+    #version 410 core
+    uniform float jl_u1, jl_u2, jl_u3;
+    out vec4 color;
+    $text
+    void main() { color = vec4(vec3(ripples(gl_FragCoord.xy / 500.0)), 1.0); }
+    """
+```
+
+- Arguments and results are 1 to 4 `Float32`s; an argument may also be an `Int32`.
+- The data consists of `Float32`, `Int32`, `UInt32` and `Bool`, and arrays in textures:
+  `WebGPU.Texture` is interpolated, `WebGPU.TextureArray` indexed.
+- `Float64` and 64-bit integer arithmetic, so that of `Int` too, are not supported, nor are exceptions:
+  index with `@inbounds` and `Int32`s.
 
 ## What runs on the device
 
